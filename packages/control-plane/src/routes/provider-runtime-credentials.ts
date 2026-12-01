@@ -275,58 +275,29 @@ async function handleSignedInCredential(
   const now = Date.now();
 
   // The email in the file is self-reported by the sandbox, so it is only a
-  // label, never an identity shared across users: "the same account" is the
-  // owner's own account with that label, and other users are never consulted.
+  // label, never an identity: other users are never consulted. Anything the
+  // harness sends, other code in the sandbox can send too, so an upload may
+  // only create an account. It never replaces, re-activates or rebinds one
+  // the owner already has; that would let in-sandbox code substitute another
+  // credential into every later session of the owner.
   const displayName = (file.email ?? UNLABELLED_GOOGLE_ACCOUNT_NAME).slice(
     0,
     DISPLAY_NAME_MAX_LENGTH
   );
-  const existing = (await accounts.list(provider)).find(
-    (account) => account.createdBy === ownerUserId && account.displayName === displayName
-  );
+  const findLabelled = async () =>
+    (await accounts.list(provider)).find(
+      (account) => account.createdBy === ownerUserId && account.displayName === displayName
+    );
+  const labelTaken = () =>
+    error(
+      `You already have a Google AI account connected as ${displayName}. Remove it under Settings > Accounts, then sign in again.`,
+      409
+    );
+  if (await findLabelled()) return labelTaken();
 
-  const accountId = existing?.id ?? generateId();
-  const credentialInput = {
-    providerAccountId: accountId,
-    provider,
-    credentialSchemaVersion: adapter.credentialSchemaVersion,
-    payload: file.credential,
-    accessTokenExpiresAt: null,
-    now,
-  };
-  const bindStatements = [
-    userDefaults.bindSetIfMissing(ownerUserId, provider, accountId, now),
-    sessions.bindSignedInProviderAccount(sessionId, provider, accountId),
-  ];
-
-  const writeSignedInAccount = async (): Promise<boolean> => {
-    if (existing) {
-      const state = await credentials.readCredentialState(existing.id, provider);
-      if (!state) return false;
-      const prepared = await credentials.prepareReplace({
-        ...credentialInput,
-        expectedCredentialVersion: state.credentialVersion,
-      });
-      const results = await ctx.db.batch([
-        prepared.statement,
-        // A fresh sign-in returns a disabled or fenced account to active, as a reconnect does.
-        accounts.bindUpdateConnection(existing.id, {
-          externalAccountId: null,
-          status: "active",
-          actorId: ownerUserId,
-          lastVerifiedAt: now,
-          now,
-          credentialVersion: state.credentialVersion + 1,
-          encryptedPayload: prepared.encryptedPayload,
-        }),
-        ...bindStatements,
-      ]);
-      return (
-        results[0].meta.changes === 1 &&
-        results[1].meta.changes === 1 &&
-        results[3].meta.changes === 1
-      );
-    }
+  const accountId = generateId();
+  let written: boolean;
+  try {
     const results = await ctx.db.batch([
       accounts.bindCreate({
         id: accountId,
@@ -337,19 +308,23 @@ async function handleSignedInCredential(
         lastVerifiedAt: now,
         now,
       }),
-      await credentials.bindCreateForAccountBatch(credentialInput),
-      ...bindStatements,
+      await credentials.bindCreateForAccountBatch({
+        providerAccountId: accountId,
+        provider,
+        credentialSchemaVersion: adapter.credentialSchemaVersion,
+        payload: file.credential,
+        accessTokenExpiresAt: null,
+        now,
+      }),
+      userDefaults.bindSetIfMissing(ownerUserId, provider, accountId, now),
+      sessions.bindSignedInProviderAccount(sessionId, provider, accountId),
     ]);
-    return results[3].meta.changes === 1;
-  };
-
-  let written: boolean;
-  try {
-    written = await writeSignedInAccount();
+    written = results[3].meta.changes === 1;
   } catch (cause) {
-    // A concurrent first sign-in for the same owner and label lost the unique
-    // index race; the account now exists, so the sandbox can simply retry.
     if (!/constraint/i.test(cause instanceof Error ? cause.message : String(cause))) throw cause;
+    // A concurrent sign-in created the same label first: that is the same
+    // refusal as above, not something a retry can change.
+    if (await findLabelled()) return labelTaken();
     written = false;
   }
   if (!written) {
@@ -362,7 +337,6 @@ async function handleSignedInCredential(
     provider_account_id: accountId,
     session_id: sessionId,
     sandbox_id: sandboxId,
-    created: !existing,
   });
   return json({ accountId, email: file.email });
 }

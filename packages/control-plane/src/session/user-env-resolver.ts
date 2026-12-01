@@ -138,7 +138,7 @@ export class UserEnvResolver {
         status: account.status,
       });
       const remedy = isPersonalProvider(provider)
-        ? "Start a new session to sign in again."
+        ? "Remove it under Settings > Accounts, then start a new session to sign in again."
         : "Reconnect it in Settings, then start a new session.";
       return `The connected ${subscription} account for this session ${state}. ${remedy}`;
     }

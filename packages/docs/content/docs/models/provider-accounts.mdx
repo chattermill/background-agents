@@ -107,7 +107,8 @@ A Google account is one person's Google AI subscription (Free, Pro, or Ultra), u
 
 The Google card in Settings › Accounts lists your own Google accounts, with **Make default** and **Remove**. In place of a connect button it reads: "Sign in from an Antigravity session: start a session on the Antigravity harness and follow the sign-in link."
 
-- Signing in again with the same Google address updates the existing account and returns it to **Ready**.
+- A session can only add an account, never replace or reactivate one. If a saved sign-in stops working, remove the account here, then sign in again from a new Antigravity session. While an account with the same Google address is connected, a new sign-in is refused.
+- A sign-in with a different Google address adds a second account and leaves your default unchanged.
 - The Google address is a label within your own accounts, not an identity: another user signing in with the same address gets a separate account of their own.
 - **Verify** is not offered: OpenInspect never calls Google with the stored credential. The Antigravity CLI refreshes its own access tokens.
 

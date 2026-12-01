@@ -383,7 +383,10 @@ def test_code_detection(text, expected):
 
 class RefusingCredentials(FakeCredentials):
     async def store(self, provider: str, secret: str) -> None:
-        raise RuntimeCredentialDenied("This Google account is already connected by another user")
+        raise RuntimeCredentialDenied(
+            "You already have a Google AI account connected as user@example.com. "
+            "Remove it under Settings > Accounts, then sign in again."
+        )
 
 
 async def test_refused_save_still_runs_the_request_and_says_why(tmp_path, agy):
@@ -396,7 +399,8 @@ async def test_refused_save_still_runs_the_request_and_says_why(tmp_path, agy):
     assert outcome.success
     reply = _text(events)
     assert (
-        "could not be saved to your account "
-        "(This Google account is already connected by another user)" in reply
+        "The sign-in works for this session but was not saved to your account: "
+        "You already have a Google AI account connected as user@example.com. "
+        "Remove it under Settings > Accounts, then sign in again." in reply
     )
     assert reply.endswith("Hello from gemini-4-hydrogen")

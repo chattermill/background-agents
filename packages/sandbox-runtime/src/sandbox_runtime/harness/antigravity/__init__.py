@@ -494,10 +494,7 @@ class AntigravityHarness:
         who = f" as {email}" if email else ""
         notice = f"Signed in to Antigravity{who}."
         if unsaved is not None:
-            notice += (
-                f" The sign-in could not be saved to your account ({unsaved}), "
-                "so the next session will ask again."
-            )
+            notice += f" {unsaved}"
         stashed, self._stashed = self._stashed, None
         if stashed is None:
             for event in events.append_notice(notice):
@@ -515,18 +512,25 @@ class AntigravityHarness:
         )
 
     async def _save_credential(self) -> str | None:
-        """Save the sign-in to the owner's account; returns why it was not saved, if it was not."""
+        """Save the sign-in to the owner's account; returns a user-facing note when it was not saved.
+
+        The sign-in still works for this session either way. A refusal carries
+        the control plane's own instruction (for example, an account with this
+        label already exists and must be removed in Settings first).
+        """
+        unsaved = "The sign-in works for this session but was not saved to your account"
         if self._credentials is None:
-            return "no control plane"
+            return f"{unsaved}."
         try:
             secret = self._credential_file.read_text()
             await self._credentials.store(GOOGLE_PROVIDER, secret)
         except RuntimeCredentialDenied as error:
             self.log.warn("antigravity.credential.save_refused")
-            return str(error).rstrip(".")
+            reason = str(error).strip()
+            return f"{unsaved}: {reason}" if reason else f"{unsaved}."
         except (OSError, RuntimeCredentialUnavailable) as error:
             self.log.warn("antigravity.credential.save_failed", error_type=type(error).__name__)
-            return "the control plane was unavailable"
+            return f"{unsaved}, so the next session will ask you to sign in again."
         return None
 
     async def _stop_sign_in(self) -> None:

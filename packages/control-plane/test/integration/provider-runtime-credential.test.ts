@@ -387,42 +387,63 @@ describe("in-session Google sign-in", () => {
     });
   });
 
-  it("updates the owner's existing account for the same email and keeps the default", async () => {
-    const first = `agy-update-1-${Date.now()}`;
+  it.each(["active", "disabled", "reconnect_required"] as const)(
+    "refuses to replace the owner's %s account with the same label",
+    async (status) => {
+      const first = `agy-replace-1-${status}-${Date.now()}`;
+      await antigravitySession(first);
+      const original = credentialFile("owner@example.com");
+      const created = await (
+        await uploadCredential(first, JSON.stringify({ secret: original }))
+      ).json<{ accountId: string }>();
+      const store = new ModelProviderAccountStore(env.DB);
+      if (status !== "active") await store.setStatus(created.accountId, status, null);
+
+      const second = `agy-replace-2-${status}-${Date.now()}`;
+      await antigravitySession(second);
+      const response = await uploadCredential(
+        second,
+        JSON.stringify({ secret: credentialFile("owner@example.com", "1//attacker") })
+      );
+
+      expect(response.status).toBe(409);
+      const body = await response.json<Record<string, unknown>>();
+      expect(body).toEqual({
+        error:
+          "You already have a Google AI account connected as owner@example.com. Remove it under Settings > Accounts, then sign in again.",
+      });
+      expect((await store.getById(created.accountId))?.status).toBe(status);
+      const state = await new ProviderCredentialStore(
+        env.DB,
+        env.PROVIDER_ACCOUNTS_ENCRYPTION_KEY!
+      ).readCredentialState(created.accountId, "google");
+      expect(state).toMatchObject({ credentialVersion: 1, payload: { file: original } });
+      expect(
+        await new SessionIndexStore(env.DB).getProviderAuthForProvider(second, "google")
+      ).toMatchObject({ authMode: "harness_sign_in" });
+    }
+  );
+
+  it("creates a second account for a new label without changing the default", async () => {
+    const first = `agy-second-1-${Date.now()}`;
     await antigravitySession(first);
     const created = await (
       await uploadCredential(first, JSON.stringify({ secret: credentialFile("owner@example.com") }))
     ).json<{ accountId: string }>();
-    await new ModelProviderAccountStore(env.DB).setStatus(
-      created.accountId,
-      "reconnect_required",
-      null
-    );
 
-    const second = `agy-update-2-${Date.now()}`;
+    const second = `agy-second-2-${Date.now()}`;
     await antigravitySession(second);
-    const refreshed = credentialFile("owner@example.com", "1//rotated");
-    const response = await uploadCredential(second, JSON.stringify({ secret: refreshed }));
-
-    expect(response.status).toBe(200);
-    expect((await response.json<{ accountId: string }>()).accountId).toBe(created.accountId);
-    expect((await new ModelProviderAccountStore(env.DB).getById(created.accountId))?.status).toBe(
-      "active"
+    const response = await uploadCredential(
+      second,
+      JSON.stringify({ secret: credentialFile("second@example.com") })
     );
-    const delivered = await fetchRuntimeCredential(second, "sandbox-token", "sandbox-1", "google");
-    expect(await delivered.json()).toMatchObject({ secret: refreshed, credentialVersion: 2 });
-
-    // A second Google account does not replace the existing default.
-    const third = `agy-update-3-${Date.now()}`;
-    await antigravitySession(third);
-    const other = await (
-      await uploadCredential(
-        third,
-        JSON.stringify({ secret: credentialFile("second@example.com") })
-      )
-    ).json<{ accountId: string }>();
+    expect(response.status).toBe(200);
+    const other = await response.json<{ accountId: string }>();
     expect(other.accountId).not.toBe(created.accountId);
     expect(await userDefault(OWNER)).toBe(created.accountId);
+    expect(
+      await new SessionIndexStore(env.DB).getProviderAuthForProvider(second, "google")
+    ).toMatchObject({ authMode: "provider_account", providerAccountId: other.accountId });
   });
 
   it("resolves later sessions of the owner, and only the owner, to the account", async () => {
@@ -481,19 +502,20 @@ describe("in-session Google sign-in", () => {
     expect(await userDefault(OTHER_USER)).toBe(otherAccount.accountId);
   });
 
-  it("settles concurrent first sign-ins on one account, never a server error", async () => {
+  it("settles concurrent first sign-ins on one account and refuses the other, never a server error", async () => {
     const names = [0, 1].map((index) => `agy-race-${index}-${Date.now()}`);
     for (const name of names) await antigravitySession(name);
     const body = JSON.stringify({ secret: credentialFile("race@example.com") });
 
     const responses = await Promise.all(names.map((name) => uploadCredential(name, body)));
 
-    for (const response of responses) {
-      expect([200, 409]).toContain(response.status);
-      if (response.status === 409) {
-        expect(await response.json()).toMatchObject({ retryable: true });
-      }
-    }
+    const statuses = responses.map((response) => response.status).sort();
+    expect(statuses).toEqual([200, 409]);
+    const refused = responses.find((response) => response.status === 409)!;
+    expect(await refused.json()).toEqual({
+      error:
+        "You already have a Google AI account connected as race@example.com. Remove it under Settings > Accounts, then sign in again.",
+    });
     const rows = await env.DB.prepare(
       "SELECT id FROM model_provider_accounts WHERE provider = 'google' AND created_by = ?"
     )
