@@ -529,6 +529,27 @@ export class SessionIndexStore {
     return providerAuth;
   }
 
+  /**
+   * Bind the account an in-session sign-in produced. The snapshot is otherwise
+   * immutable; this is its one transition, from `harness_sign_in` (or an
+   * earlier sign-in's account, when the user signs in again) to the account.
+   */
+  bindSignedInProviderAccount(
+    sessionId: string,
+    provider: ModelProviderId,
+    providerAccountId: string
+  ): SqlStatement {
+    return this.db
+      .prepare(
+        `UPDATE session_model_provider_auth
+         SET auth_mode = 'provider_account', provider_account_id = ?,
+             selection_source = 'in_session_sign_in', inherited_from_session_id = NULL
+         WHERE session_id = ? AND provider = ?
+           AND auth_mode IN ('harness_sign_in', 'provider_account')`
+      )
+      .bind(providerAccountId, sessionId, provider);
+  }
+
   async getProviderAuthForProvider(
     sessionId: string,
     provider: ModelProviderId

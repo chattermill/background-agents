@@ -120,6 +120,7 @@ describe("useProviderAccounts", () => {
   it("clears provider resources when read permission is revoked", async () => {
     vi.mocked(browserApiFetch)
       .mockResolvedValueOnce(Response.json({ accounts: [account] }))
+      .mockResolvedValueOnce(Response.json({ defaults: [] }))
       .mockResolvedValueOnce(Response.json({ defaults: [] }));
 
     const { result, rerender } = renderHook(() => useProviderAccounts(), { wrapper });
@@ -129,12 +130,13 @@ describe("useProviderAccounts", () => {
     rerender();
 
     expect(result.current).toMatchObject({ accounts: [], defaults: [], loading: false });
-    expect(browserApiFetch).toHaveBeenCalledTimes(2);
+    expect(browserApiFetch).toHaveBeenCalledTimes(3);
   });
 
   it("uses the shared static provider catalog without fetching it", async () => {
     vi.mocked(browserApiFetch)
       .mockResolvedValueOnce(Response.json({ accounts: [] }))
+      .mockResolvedValueOnce(Response.json({ defaults: [] }))
       .mockResolvedValueOnce(Response.json({ defaults: [] }));
 
     const { result } = renderHook(() => useProviderAccounts(), { wrapper });
@@ -144,8 +146,13 @@ describe("useProviderAccounts", () => {
       { provider: "openai", displayName: "OpenAI", subscriptionName: "ChatGPT" },
       { provider: "xai", displayName: "xAI", subscriptionName: "SuperGrok" },
       { provider: "anthropic", displayName: "Anthropic", subscriptionName: "Claude" },
+      { provider: "google", displayName: "Google", subscriptionName: "Google AI" },
     ]);
-    expect(browserApiFetch).toHaveBeenCalledTimes(2);
+    expect(browserApiFetch).toHaveBeenCalledTimes(3);
+    expect(browserApiFetch).toHaveBeenCalledWith(
+      "/api/me/model-provider-account-defaults",
+      expect.anything()
+    );
     expect(browserApiFetch).not.toHaveBeenCalledWith("/api/model-subscription-providers");
   });
 });
@@ -431,5 +438,41 @@ describe("provider authorization code requests", () => {
       })
     ).rejects.toThrow();
     expect(browserApiFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("personal provider account requests", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("sends a Google default and removal to the caller's own routes", async () => {
+    const providerDefault = {
+      provider: "google",
+      providerAccountId: "c".repeat(32),
+      unattendedMode: "provider_account",
+      createdBy: "user-1",
+      updatedBy: "user-1",
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    vi.mocked(browserApiFetch)
+      .mockResolvedValueOnce(Response.json({ default: providerDefault }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    await setProviderAccountDefault("google", "c".repeat(32), "provider_account");
+    await archiveProviderAccount("c".repeat(32), "google");
+
+    expect(browserApiFetch).toHaveBeenNthCalledWith(
+      1,
+      "/api/me/model-provider-account-defaults/google",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ providerAccountId: "c".repeat(32) }),
+      })
+    );
+    expect(browserApiFetch).toHaveBeenNthCalledWith(
+      2,
+      `/api/me/model-provider-accounts/${"c".repeat(32)}`,
+      expect.objectContaining({ method: "DELETE" })
+    );
   });
 });

@@ -11,15 +11,33 @@
  * plaintext with Cache-Control: no-store. A sandbox that already holds the
  * token keeps it until it exits; disabling the account stops new hand-outs,
  * and revoking the token itself happens at Anthropic.
+ *
+ * `PUT` on the same path is the reverse direction for providers whose harness
+ * signs in inside the session (Google on Antigravity): the sandbox uploads
+ * the credential file the harness saved, and the control plane stores it as
+ * the session owner's account and binds it to the session.
  */
 
 import { Hono } from "hono";
-import { subscriptionProviderIdSchema } from "@open-inspect/shared/types/provider-accounts";
+import { getModelProvider } from "@open-inspect/shared/model-providers";
+import {
+  isPersonalProvider,
+  subscriptionProviderIdSchema,
+} from "@open-inspect/shared/types/provider-accounts";
+import { getHarnessCapabilities, getValidHarnessOrDefault } from "@open-inspect/shared/harnesses";
 import { z } from "zod";
+import { generateId } from "../auth/crypto";
+import type { StoredRuntimeSecret } from "../auth/model-provider-account-adapters";
 import { modelProviderAccountAdapterRegistry } from "../auth/model-provider-account-default-adapters";
+import {
+  ANTIGRAVITY_CREDENTIAL_MAX_BYTES,
+  parseAntigravityCredentialFile,
+} from "../auth/model-provider-account-google-adapter";
 import { ModelProviderAccountStore } from "../db/model-provider-accounts";
 import { ProviderCredentialStore } from "../db/provider-account-credentials";
+import { ProviderUserDefaultStore } from "../db/provider-account-user-defaults";
 import { SessionIndexStore } from "../db/session-index";
+import { readBoundedBytes } from "../http/bounded-body";
 import { createLogger } from "../logger";
 import { admit, dispatch } from "../routing/admit";
 import type { ControlPlaneHonoEnv } from "../routing/hono-env";
@@ -98,6 +116,19 @@ async function handleRuntimeCredential(
   if (!account || account.provider !== provider) {
     return error("Provider account not found", 404);
   }
+  if (isPersonalProvider(provider)) {
+    // A personal subscription is delivered only to sessions of the user who connected it.
+    const session = await new SessionIndexStore(ctx.db).get(sessionId);
+    if (!session?.userId || account.createdBy !== session.userId) {
+      logger.warn("provider_credential.personal_owner_mismatch", {
+        event: "provider_credential.personal_owner_mismatch",
+        provider,
+        provider_account_id: account.id,
+        session_id: sessionId,
+      });
+      return error("Provider account belongs to another user", 403);
+    }
+  }
   if (account.archivedAt !== null) return error("Provider account is archived", 410);
   if (account.status !== "active") {
     return error(`Provider account is ${account.status.replace("_", " ")}`, 409);
@@ -106,19 +137,23 @@ async function handleRuntimeCredential(
   const credentials = new ProviderCredentialStore(ctx.db, env.PROVIDER_ACCOUNTS_ENCRYPTION_KEY);
   const state = await credentials.readCredentialState(account.id, provider);
   if (!state) return error("Provider credential not found", 409);
-  let credential: StoredCredential | null;
+  let credential: StoredRuntimeSecret | null;
   try {
-    const parsed = registry
-      .require(provider)
-      .parseCredential(state.payload, state.credentialSchemaVersion);
-    credential = parseStoredCredentialPayload(parsed);
+    const adapter = registry.require(provider);
+    const parsed = adapter.parseCredential(state.payload, state.credentialSchemaVersion);
+    if (adapter.storedRuntimeSecret) {
+      credential = adapter.storedRuntimeSecret(parsed);
+    } else {
+      const stored = parseStoredCredentialPayload(parsed);
+      credential = stored ? { secret: stored.token, expiresAt: stored.expiresAt } : null;
+    }
   } catch {
     credential = null;
   }
   if (!credential) return error("Provider credential is unreadable", 409);
 
   const now = Date.now();
-  if (credential.expiresAt - now <= EXPIRY_GUARD_MS) {
+  if (credential.expiresAt !== null && credential.expiresAt - now <= EXPIRY_GUARD_MS) {
     // Local expiry is the one sandbox-adjacent signal allowed to fence the
     // account; the trigger enqueues the cleanup with this status change. The
     // fence is conditional on the credential version this request inspected:
@@ -157,10 +192,179 @@ async function handleRuntimeCredential(
   await accounts.touchLastUsed(account.id, account.lastUsedAt ?? 0, now).catch(() => false);
   return json({
     kind: "stored_provider_secret",
-    secret: credential.token,
+    secret: credential.secret,
     credentialVersion: state.credentialVersion,
     expiresAt: credential.expiresAt,
   });
+}
+
+const signedInCredentialSchema = z.strictObject({ secret: z.string().min(1) });
+/** The credential file plus its JSON-string escaping and the envelope. */
+const SIGNED_IN_CREDENTIAL_BODY_MAX_BYTES = ANTIGRAVITY_CREDENTIAL_MAX_BYTES * 2 + 1024;
+const DISPLAY_NAME_MAX_LENGTH = 100;
+const UNLABELLED_GOOGLE_ACCOUNT_NAME = "Google AI";
+
+function signInRequestError(
+  provider: string,
+  session: { harness?: string; userId?: string | null } | null
+): Response | null {
+  if (
+    !isPersonalProvider(provider) ||
+    getModelProvider(provider)?.subscription?.kind !== "harness_sign_in"
+  )
+    return error("Provider is not signed in from a session", 400);
+  if (!session) return error("Session not found", 404);
+  const harness = getValidHarnessOrDefault(session.harness);
+  if (getHarnessCapabilities(harness).providerAuth[provider] === undefined)
+    return error(`The session's harness does not sign in to ${provider}`, 409);
+  if (!session.userId) return error("Session has no owner to connect the account to", 409);
+  return null;
+}
+
+/**
+ * Store the credential the harness saved after an in-session sign-in as the
+ * session owner's account, and bind it to this session. The account belongs
+ * to the owner and to nobody else: a credential for an email another user
+ * already connected is refused rather than shared.
+ */
+async function handleSignedInCredential(
+  request: Request,
+  env: Env,
+  params: { id: string; provider: string },
+  ctx: SandboxRouteContext
+): Promise<Response> {
+  const sessionId = params.id;
+  const parsedProvider = subscriptionProviderIdSchema.safeParse(params.provider);
+  if (!parsedProvider.success) return error("Unsupported provider", 400);
+  const provider = parsedProvider.data;
+
+  const sandboxId = ctx.principal.sandboxId ?? null;
+  const headerSandboxId = request.headers.get("X-Sandbox-ID");
+  if (!sandboxId) return error("Sandbox identity unavailable", 403);
+  if (headerSandboxId && headerSandboxId !== sandboxId) return error("Wrong sandbox", 403);
+
+  const sessions = new SessionIndexStore(ctx.db);
+  const session = await sessions.get(sessionId);
+  const refusal = signInRequestError(provider, session);
+  if (refusal) return refusal;
+  const ownerUserId = session!.userId!;
+
+  const body = await readBoundedBytes(
+    request.body,
+    SIGNED_IN_CREDENTIAL_BODY_MAX_BYTES,
+    request.headers.get("content-length")
+  );
+  if (!body.ok) return error("Credential is too large", 413);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(new TextDecoder().decode(body.bytes));
+  } catch {
+    return error("Invalid JSON body", 400);
+  }
+  const envelope = signedInCredentialSchema.safeParse(raw);
+  if (!envelope.success) return error("Body must be { secret: string }", 400);
+  if (new TextEncoder().encode(envelope.data.secret).byteLength > ANTIGRAVITY_CREDENTIAL_MAX_BYTES)
+    return error("Credential is too large", 413);
+  const file = parseAntigravityCredentialFile(envelope.data.secret);
+  if (!file) return error("Credential is not a signed-in credential file", 400);
+
+  const adapter = modelProviderAccountAdapterRegistry.require(provider);
+  const accounts = new ModelProviderAccountStore(ctx.db);
+  const credentials = new ProviderCredentialStore(ctx.db, env.PROVIDER_ACCOUNTS_ENCRYPTION_KEY);
+  const userDefaults = new ProviderUserDefaultStore(ctx.db);
+  const now = Date.now();
+
+  // The email in the file is self-reported by the sandbox, so it is only a
+  // label, never an identity shared across users: "the same account" is the
+  // owner's own account with that label, and other users are never consulted.
+  const displayName = (file.email ?? UNLABELLED_GOOGLE_ACCOUNT_NAME).slice(
+    0,
+    DISPLAY_NAME_MAX_LENGTH
+  );
+  const existing = (await accounts.list(provider)).find(
+    (account) => account.createdBy === ownerUserId && account.displayName === displayName
+  );
+
+  const accountId = existing?.id ?? generateId();
+  const credentialInput = {
+    providerAccountId: accountId,
+    provider,
+    credentialSchemaVersion: adapter.credentialSchemaVersion,
+    payload: file.credential,
+    accessTokenExpiresAt: null,
+    now,
+  };
+  const bindStatements = [
+    userDefaults.bindSetIfMissing(ownerUserId, provider, accountId, now),
+    sessions.bindSignedInProviderAccount(sessionId, provider, accountId),
+  ];
+
+  const writeSignedInAccount = async (): Promise<boolean> => {
+    if (existing) {
+      const state = await credentials.readCredentialState(existing.id, provider);
+      if (!state) return false;
+      const prepared = await credentials.prepareReplace({
+        ...credentialInput,
+        expectedCredentialVersion: state.credentialVersion,
+      });
+      const results = await ctx.db.batch([
+        prepared.statement,
+        // A fresh sign-in returns a disabled or fenced account to active, as a reconnect does.
+        accounts.bindUpdateConnection(existing.id, {
+          externalAccountId: null,
+          status: "active",
+          actorId: ownerUserId,
+          lastVerifiedAt: now,
+          now,
+          credentialVersion: state.credentialVersion + 1,
+          encryptedPayload: prepared.encryptedPayload,
+        }),
+        ...bindStatements,
+      ]);
+      return (
+        results[0].meta.changes === 1 &&
+        results[1].meta.changes === 1 &&
+        results[3].meta.changes === 1
+      );
+    }
+    const results = await ctx.db.batch([
+      accounts.bindCreate({
+        id: accountId,
+        provider,
+        displayName,
+        externalAccountId: null,
+        actorId: ownerUserId,
+        lastVerifiedAt: now,
+        now,
+      }),
+      await credentials.bindCreateForAccountBatch(credentialInput),
+      ...bindStatements,
+    ]);
+    return results[3].meta.changes === 1;
+  };
+
+  let written: boolean;
+  try {
+    written = await writeSignedInAccount();
+  } catch (cause) {
+    // A concurrent first sign-in for the same owner and label lost the unique
+    // index race; the account now exists, so the sandbox can simply retry.
+    if (!/constraint/i.test(cause instanceof Error ? cause.message : String(cause))) throw cause;
+    written = false;
+  }
+  if (!written) {
+    return json({ error: "Provider account changed during sign-in; retry", retryable: true }, 409);
+  }
+
+  logger.info("provider_credential.signed_in", {
+    event: "provider_credential.signed_in",
+    provider,
+    provider_account_id: accountId,
+    session_id: sessionId,
+    sandbox_id: sandboxId,
+    created: !existing,
+  });
+  return json({ accountId, email: file.email });
 }
 
 providerRuntimeCredentialRoutes.post(
@@ -171,4 +375,14 @@ providerRuntimeCredentialRoutes.post(
     authorization: NO_AUTHORIZATION,
   }),
   (c) => dispatch(c, handleRuntimeCredential)
+);
+
+providerRuntimeCredentialRoutes.put(
+  "/sessions/:id/provider-auth/:provider/runtime-credential",
+  admit({
+    ...SCM_AGNOSTIC_SANDBOX_ROUTE,
+    cacheControl: "no-store",
+    authorization: NO_AUTHORIZATION,
+  }),
+  (c) => dispatch(c, handleSignedInCredential)
 );

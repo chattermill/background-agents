@@ -79,5 +79,10 @@
   "codex": {
     "version": "0.170.0",
     "sha256": "a77ff87be7ba809d715728270a78f5ce3527dc07529416d1ef8929b90b8475eb"
+  },
+  "antigravity": {
+    "version": "1.5.21",
+    "build": "6662629461196800",
+    "sha256": "45c992ac7a08475fe895a4fc7cbb865f62d8454027f2f5174a5902c4621b426b"
   }
 }

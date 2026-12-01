@@ -9,6 +9,7 @@ import {
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
 import {
+  extractProviderAndModel,
   getValidModelOrDefault,
   isValidReasoningEffort,
   normalizeModelId,
@@ -100,11 +101,30 @@ export async function resolveHarnessSelection(
   };
 }
 
+export const UNATTENDED_SIGN_IN_REQUIRED_MESSAGE =
+  "Connect a Google AI subscription by starting an Antigravity session first.";
+
+/**
+ * A run nobody watches cannot complete an in-session sign-in, so the model's
+ * provider must already be bound to a connected account. Returns the refusal,
+ * or null when the run can proceed.
+ */
+export function checkUnattendedProviderAuth(
+  model: string,
+  providerAuthModes: Readonly<Partial<Record<string, SessionProviderAuthMode>>>
+): string | null {
+  const { provider } = extractProviderAndModel(model);
+  return providerAuthModes[provider] === "harness_sign_in"
+    ? UNATTENDED_SIGN_IN_REQUIRED_MESSAGE
+    : null;
+}
+
 /** Recheck mutable deployment policy before execution, without changing legacy dispatch semantics. */
 export async function validateHarnessExecution(
   db: SqlDatabase,
   input: { harness: HarnessId; model: string; reasoningEffort?: string | null },
-  providerAuthModes?: Readonly<Partial<Record<string, SessionProviderAuthMode>>>
+  providerAuthModes?: Readonly<Partial<Record<string, SessionProviderAuthMode>>>,
+  options: { unattended?: boolean } = {}
 ): Promise<void> {
   if (getHarnessCapabilities(input.harness).selectionPolicy === "legacy_fallback") return;
   await resolveHarnessSelection(db, input);
@@ -115,6 +135,11 @@ export async function validateHarnessExecution(
     input.reasoningEffort
   );
   if (incompatible) throw new HarnessAdmissionError(incompatible.message);
+  const signIn =
+    options.unattended && providerAuthModes
+      ? checkUnattendedProviderAuth(input.model, providerAuthModes)
+      : null;
+  if (signIn) throw new HarnessAdmissionError(signIn, 409);
 }
 
 /** Validate live defaults on save, but never turn them into persisted automation pins. */
@@ -122,16 +147,21 @@ export async function validateHarnessAutomationAuth(
   db: SqlDatabase,
   harness: HarnessId,
   model: string,
-  explicit: ModelProviderSelections
+  explicit: ModelProviderSelections,
+  ownerUserId: string | null
 ): Promise<void> {
   if (getHarnessCapabilities(harness).selectionPolicy === "legacy_fallback") return;
-  const resolved = await resolveSessionProviderAuth(db, { harness, unattended: true, explicit });
-  const incompatible = checkHarnessCompatibility(
+  const resolved = await resolveSessionProviderAuth(db, {
     harness,
-    model,
-    Object.fromEntries(resolved.map((auth) => [auth.provider, auth.authMode]))
-  );
+    unattended: true,
+    explicit,
+    ownerUserId,
+  });
+  const modes = Object.fromEntries(resolved.map((auth) => [auth.provider, auth.authMode]));
+  const incompatible = checkHarnessCompatibility(harness, model, modes);
   if (incompatible) throw new HarnessAdmissionError(incompatible.message);
+  const signIn = checkUnattendedProviderAuth(model, modes);
+  if (signIn) throw new HarnessAdmissionError(signIn, 409);
 }
 
 /**

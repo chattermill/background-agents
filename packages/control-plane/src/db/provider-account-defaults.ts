@@ -1,4 +1,5 @@
 import {
+  isPersonalProvider,
   providerAuthModeSchema,
   subscriptionProviderIdSchema,
   type ModelProviderAccountDefault,
@@ -72,6 +73,11 @@ export class ProviderDefaultStore {
   ): Promise<void> {
     assertModelProviderId(provider);
     assertValidDefaultWrite(actorId, now);
+    if (isPersonalProvider(provider)) {
+      throw new ProviderDefaultConstraintError(
+        `${provider} accounts are personal and cannot be an installation default`
+      );
+    }
     const result = await this.db
       .prepare(
         `INSERT INTO model_provider_account_defaults (

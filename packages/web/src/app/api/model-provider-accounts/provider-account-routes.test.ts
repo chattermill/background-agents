@@ -7,6 +7,8 @@ import { controlPlaneUserFetch } from "@/lib/control-plane";
 import { GET as listAccounts } from "./route";
 import { PATCH as renameAccount } from "./[id]/route";
 import { PUT as setDefault } from "../model-provider-account-defaults/[provider]/route";
+import { PUT as setPersonalDefault } from "../me/model-provider-account-defaults/[provider]/route";
+import { DELETE as removePersonalAccount } from "../me/model-provider-accounts/[id]/route";
 import { POST as startDeviceAuthorization } from "./device-authorizations/[provider]/route";
 import { DELETE as cancelDeviceAuthorization } from "./device-authorizations/[provider]/[transactionId]/route";
 import { POST as pollDeviceAuthorization } from "./device-authorizations/[provider]/[transactionId]/poll/route";
@@ -68,6 +70,43 @@ describe("provider account BFF routes", () => {
     expect(response.status).toBe(400);
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");
     expect(controlPlaneUserFetch).not.toHaveBeenCalled();
+  });
+
+  it("proxies the caller's own Google default and removal, and refuses other providers", async () => {
+    const cookie = { Cookie: "openinspect.session_token=value" };
+    await setPersonalDefault(
+      new NextRequest("http://localhost/api/me/model-provider-account-defaults/google", {
+        method: "PUT",
+        headers: cookie,
+        body: JSON.stringify({ providerAccountId: "a".repeat(32) }),
+      }),
+      { params: Promise.resolve({ provider: "google" }) }
+    );
+    expect(vi.mocked(controlPlaneUserFetch).mock.calls[0]?.[0]).toBe(
+      "/me/model-provider-account-defaults/google"
+    );
+
+    const refused = await setPersonalDefault(
+      new NextRequest("http://localhost/api/me/model-provider-account-defaults/openai", {
+        method: "PUT",
+        headers: cookie,
+        body: JSON.stringify({ providerAccountId: "a".repeat(32) }),
+      }),
+      { params: Promise.resolve({ provider: "openai" }) }
+    );
+    expect(refused.status).toBe(400);
+
+    await removePersonalAccount(
+      new NextRequest(`http://localhost/api/me/model-provider-accounts/${"a".repeat(32)}`, {
+        method: "DELETE",
+        headers: cookie,
+      }),
+      { params: Promise.resolve({ id: "a".repeat(32) }) }
+    );
+    expect(vi.mocked(controlPlaneUserFetch).mock.calls[1]?.[0]).toBe(
+      `/me/model-provider-accounts/${"a".repeat(32)}`
+    );
+    expect(controlPlaneUserFetch).toHaveBeenCalledTimes(2);
   });
 
   it("proxies device authorization start, poll, and cancel methods", async () => {

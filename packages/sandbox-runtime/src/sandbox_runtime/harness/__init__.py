@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..antigravity_stager import AntigravityHarnessHandoff
 from ..claude_stager import ClaudeHarnessHandoff
 from ..codex_stager import CodexHarnessHandoff
 from ..credentials.openai_access_token_client import OpenAIAccessTokenClient
@@ -175,6 +176,48 @@ def build_agent_harness(
                 limits=limits,
                 credential_client=token_client,
                 prices=ModelPriceCatalog(default_catalog_path(os.environ), log),
+            )
+        case HarnessId.ANTIGRAVITY:
+            from .antigravity import AntigravityHarness, AntigravityHarnessConfig
+            from .antigravity.env import oi_mcp_server
+
+            agy_handoff = AntigravityHarnessHandoff.read()
+            session_config = _session_config_from_env()
+            agy_config = AntigravityHarnessConfig(
+                workdir=agy_handoff.workdir,
+                state_dir=agy_handoff.config_dir,
+                default_model=str(session_config.get("model") or "google/gemini-4-neon"),
+                oauth_managed=os.environ.get("GOOGLE_OAUTH_MANAGED") in {"1", "true"},
+                mcp_servers=_mcp_servers_from(session_config),
+                oi_server=oi_mcp_server(
+                    session_id=identity.session_id,
+                    has_repository=agy_handoff.has_repository,
+                    control_plane_url=identity.control_plane_url,
+                    auth_token=identity.auth_token,
+                    slack_notify_enabled=os.environ.get("AGENT_SLACK_NOTIFY_ENABLED", "").lower()
+                    == "true",
+                )
+                if identity.control_plane_url
+                else None,
+                additional_dirs=agy_handoff.additional_dirs,
+            )
+            # Also used without a connected account: it saves an in-session sign-in.
+            agy_credentials = (
+                RuntimeCredentialClient(
+                    control_plane_url=identity.control_plane_url,
+                    session_id=identity.session_id,
+                    sandbox_id=identity.sandbox_id,
+                    auth_token=identity.auth_token,
+                    log=log,
+                )
+                if identity.control_plane_url
+                else None
+            )
+            return AntigravityHarness(
+                config=agy_config,
+                log=log,
+                limits=limits,
+                credential_client=agy_credentials,
             )
     raise ValueError(f"Unsupported harness: {harness_id}")
 

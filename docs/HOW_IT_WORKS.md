@@ -577,11 +577,19 @@ runs on exactly one harness, chosen at create:
   `CODEX_*` variables. Codex runs OpenAI models only and refuses a model, reasoning effort, or
   credential it cannot use instead of substituting a default. See
   [Using OpenAI Models](OPENAI_MODELS.md).
+- **Antigravity**: the bridge launches Google's Antigravity CLI as `agy acp` and speaks the Agent
+  Client Protocol to it over stdio, from the image's pinned install
+  (`/opt/openinspect/antigravity/agy`) under the same subreaper. Its state, including the saved
+  Google sign-in, lives in a per-sandbox directory (`~/.openinspect/antigravity`) passed as
+  `--gemini-dir`. Sessions run on the user's own Google AI subscription: the first Antigravity
+  session relays agy's sign-in link and takes the code as the user's next message, and the control
+  plane keeps the saved sign-in as that user's account for later sessions. Antigravity runs the
+  Gemini models in the "Google (Antigravity)" catalog group only.
 
-All three harnesses emit the same session events (tokens, tool calls, steps, warnings), so
-everything above the sandbox is harness-neutral. The bridge owns turn completion: a harness reports
-the outcome of a turn and the bridge emits the single `execution_complete` event. Follow-up prompts
-queue until the running turn ends on every harness.
+All four harnesses emit the same session events (tokens, tool calls, steps, warnings), so everything
+above the sandbox is harness-neutral. The bridge owns turn completion: a harness reports the outcome
+of a turn and the bridge emits the single `execution_complete` event. Follow-up prompts queue until
+the running turn ends on every harness.
 
 ### What the Agent Can Do
 

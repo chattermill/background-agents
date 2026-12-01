@@ -1,7 +1,7 @@
 import { SELF, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanD1Tables } from "./cleanup";
-import { initNamedSession, seedSandboxAuth, serviceFetch } from "./helpers";
+import { initNamedSession, seedActiveUser, seedSandboxAuth, serviceFetch } from "./helpers";
 import { ProviderCredentialStore } from "../../src/db/provider-account-credentials";
 import { GlobalSecretsStore } from "../../src/db/global-secrets";
 
@@ -468,5 +468,63 @@ describe("provider account sandbox broker route", () => {
       }
     );
     expect(legacyBypass.status).toBe(409);
+  });
+
+  it("hides another user's personal Google account from every installation-account route", async () => {
+    await seedActiveUser("google-owner-elsewhere");
+    const now = Date.now();
+    const accountId = "9".repeat(32);
+    await env.DB.prepare(
+      `INSERT INTO model_provider_accounts
+        (id, provider, display_name, external_account_id, status, created_by, updated_by,
+         created_at, updated_at)
+        VALUES (?, 'google', 'elsewhere@example.com', NULL, 'active', ?, ?, ?, ?)`
+    )
+      .bind(accountId, "google-owner-elsewhere", "google-owner-elsewhere", now, now)
+      .run();
+
+    const listed = await managementFetch("/model-provider-accounts");
+    expect(listed.status).toBe(200);
+    expect(JSON.stringify(await listed.json())).not.toContain("elsewhere@example.com");
+
+    for (const [method, path, body] of [
+      ["GET", `/model-provider-accounts/${accountId}`, undefined],
+      ["PATCH", `/model-provider-accounts/${accountId}`, { displayName: "Mine now" }],
+      ["POST", `/model-provider-accounts/${accountId}/verify`, undefined],
+      ["POST", `/model-provider-accounts/${accountId}/disable`, undefined],
+      ["POST", `/model-provider-accounts/${accountId}/enable`, undefined],
+      [
+        "POST",
+        `/model-provider-accounts/${accountId}/reconnect`,
+        { provider: "anthropic", setupToken: "sk-ant-oat01-x" },
+      ],
+      ["DELETE", `/model-provider-accounts/${accountId}`, undefined],
+      ["DELETE", `/me/model-provider-accounts/${accountId}`, undefined],
+    ] as const) {
+      const response = await managementFetch(path, { method, body });
+      expect([method, path, response.status]).toEqual([method, path, 404]);
+      expect(await response.text()).not.toContain("elsewhere@example.com");
+    }
+    const stored = await env.DB.prepare(
+      "SELECT status, archived_at, display_name FROM model_provider_accounts WHERE id = ?"
+    )
+      .bind(accountId)
+      .first();
+    expect(stored).toEqual({
+      status: "active",
+      archived_at: null,
+      display_name: "elsewhere@example.com",
+    });
+
+    const installationDefault = await managementFetch("/model-provider-account-defaults/google", {
+      method: "PUT",
+      body: { providerAccountId: accountId, unattendedMode: "provider_account" },
+    });
+    expect(installationDefault.status).toBe(400);
+    const personalDefault = await managementFetch("/me/model-provider-account-defaults/google", {
+      method: "PUT",
+      body: { providerAccountId: accountId },
+    });
+    expect(personalDefault.status).toBe(409);
   });
 });

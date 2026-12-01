@@ -21,13 +21,15 @@ import {
   getValidModelOrDefault,
   normalizeModelId,
 } from "./models";
+import { getModelProvider } from "./model-providers";
+import { isPersonalProvider } from "./types/provider-accounts";
 import type {
   ModelProviderSelections,
   ProviderAuthMode,
   SessionProviderAuthMode,
 } from "./types/provider-accounts";
 
-export const HARNESS_IDS = ["opencode", "claude", "codex"] as const;
+export const HARNESS_IDS = ["opencode", "claude", "codex", "antigravity"] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
 export const DEFAULT_HARNESS: HarnessId = "opencode";
 export const harnessIdSchema = z.enum(HARNESS_IDS);
@@ -77,6 +79,16 @@ export const HARNESS_CATALOG = {
     providerAuth: { openai: ["api_key", "provider_account"] },
     resume: "session_id",
     // MCP servers bind once per thread, so a personal grant could outlive its turn.
+    personalMcp: false,
+  },
+  antigravity: {
+    label: "Antigravity",
+    selectionPolicy: "strict",
+    modelFamilies: ["google"],
+    // Only the user's own Google AI subscription; the first session signs in (harness_sign_in).
+    providerAuth: { google: ["provider_account"] },
+    resume: "session_id",
+    // MCP servers bind once at ACP session/new, so a personal grant could outlive its turn.
     personalMcp: false,
   },
 } as const satisfies Record<HarnessId, HarnessCapabilities>;
@@ -134,14 +146,29 @@ export function selectHarnessProviderSelections(
   );
 }
 
+export const OWNER_SUBSCRIPTION_PROMPT_MESSAGE =
+  "Antigravity sessions run on the owner's Google AI subscription, so only the session owner can send prompts.";
+
+/**
+ * Whether the harness runs on its owner's personal subscription, so only the
+ * session owner may prompt it: a collaborator's prompt would spend another
+ * person's individual entitlement.
+ */
+export function harnessRunsOnOwnerSubscription(harness: HarnessId): boolean {
+  return Object.keys(getHarnessCapabilities(harness).providerAuth).some(isPersonalProvider);
+}
+
 /** Whether the harness can run a model (by its catalog provider prefix). */
 export function harnessSupportsModel(harness: HarnessId, model: string): boolean {
   if (harness === "codex") return getCodexReasoningConfig(model) !== undefined;
   // The noop test provider runs on every harness (codex via the noop/codex marker above).
   if (getModelProviderId(model) === "noop") return true;
+  const { provider } = extractProviderAndModel(model);
+  // Google models are served only through the Antigravity harness, never as a raw model
+  // endpoint, so harnesses that accept any model family still cannot run them.
+  if (provider === "google") return harness === "antigravity";
   const families = getHarnessCapabilities(harness).modelFamilies;
   if (families === "any") return true;
-  const { provider } = extractProviderAndModel(model);
   return families.includes(provider);
 }
 
@@ -149,6 +176,8 @@ export function harnessSupportsModel(harness: HarnessId, model: string): boolean
  * Whether the harness can run a provider under an auth mode.
  * `legacy_scoped_oauth` passes through only on legacy harnesses. Codex supports
  * connected Settings accounts and explicit API-key routing, never legacy OAuth.
+ * `harness_sign_in` passes only where the harness runs a provider that signs in
+ * inside the session (Google on Antigravity).
  */
 export function harnessSupportsProviderAuth(
   harness: HarnessId,
@@ -158,6 +187,12 @@ export function harnessSupportsProviderAuth(
   if (mode === "legacy_scoped_oauth")
     return getHarnessCapabilities(harness).selectionPolicy === "legacy_fallback";
   const modes = getHarnessCapabilities(harness).providerAuth[provider];
+  // No credential is bound; the harness signs in inside the session. Only a
+  // harness that runs a harness-sign-in provider can do that.
+  if (mode === "harness_sign_in")
+    return (
+      modes !== undefined && getModelProvider(provider)?.subscription?.kind === "harness_sign_in"
+    );
   // No row means the harness does not run the provider at all, so it cannot
   // select any auth mode for it either. The model check reports that to the
   // user; the auth resolver falls back to the API key.

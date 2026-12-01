@@ -1,12 +1,13 @@
 import { z } from "zod";
 
-export const SUBSCRIPTION_PROVIDER_IDS = ["openai", "xai", "anthropic"] as const;
+export const SUBSCRIPTION_PROVIDER_IDS = ["openai", "xai", "anthropic", "google"] as const;
 export type SubscriptionProviderId = (typeof SUBSCRIPTION_PROVIDER_IDS)[number];
 
 export const SUBSCRIPTION_PROVIDER_DISPLAY_METADATA = {
   openai: { displayName: "OpenAI", subscriptionName: "ChatGPT" },
   xai: { displayName: "xAI", subscriptionName: "SuperGrok" },
   anthropic: { displayName: "Anthropic", subscriptionName: "Claude" },
+  google: { displayName: "Google", subscriptionName: "Google AI" },
 } as const satisfies Readonly<
   Record<SubscriptionProviderId, { displayName: string; subscriptionName: string }>
 >;
@@ -18,12 +19,17 @@ export const subscriptionProviderIdSchema = z.enum(SUBSCRIPTION_PROVIDER_IDS);
  * polls the provider for a user-code approval; authorization code sends the
  * user to the provider's consent page and takes the code it shows back
  * (Anthropic's hosted callback displays the code for the user to paste).
+ * Harness sign-in is never started from Settings: the harness signs in inside
+ * a session and the sandbox saves the resulting credential (Google, through
+ * the Antigravity harness).
  */
-export type ModelProviderAccountConnectionMethod = "device_authorization" | "authorization_code";
+export type ModelProviderAccountConnectionMethod =
+  "device_authorization" | "authorization_code" | "harness_sign_in";
 export const MODEL_PROVIDER_ACCOUNT_CONNECTION_METHOD = {
   openai: "device_authorization",
   xai: "device_authorization",
   anthropic: "authorization_code",
+  google: "harness_sign_in",
 } as const satisfies Readonly<Record<SubscriptionProviderId, ModelProviderAccountConnectionMethod>>;
 
 export function modelProviderAccountConnectionMethod(
@@ -33,11 +39,27 @@ export function modelProviderAccountConnectionMethod(
 }
 
 /**
- * Providers whose stored credential never refreshes: the token is what the
- * runtime receives (a Claude setup token). Verification against the provider
- * is not offered for them.
+ * Providers whose stored credential is returned to the runtime as-is and never
+ * refreshed by the control plane: a Claude setup token, or the Antigravity
+ * credential file (the harness refreshes its own access tokens). Verification
+ * against the provider is not offered for them.
  */
-export const STATIC_CREDENTIAL_PROVIDER_IDS: readonly SubscriptionProviderId[] = ["anthropic"];
+export const STATIC_CREDENTIAL_PROVIDER_IDS: readonly SubscriptionProviderId[] = [
+  "anthropic",
+  "google",
+];
+
+/**
+ * Providers whose accounts are personal: an account belongs to the user who
+ * connected it (`createdBy`), only that user's sessions can use it, it is
+ * listed only to that user, and it never becomes an installation default.
+ * Each user has their own default account instead.
+ */
+export const PERSONAL_PROVIDER_IDS: readonly SubscriptionProviderId[] = ["google"];
+
+export function isPersonalProvider(provider: string): boolean {
+  return (PERSONAL_PROVIDER_IDS as readonly string[]).includes(provider);
+}
 
 /** Provider account IDs use the installation's canonical 16-byte hex ID format. */
 export const MODEL_PROVIDER_ACCOUNT_ID_PATTERN = /^[0-9a-f]{32}$/;
@@ -61,13 +83,21 @@ export const providerAuthSelectionSchema = z.discriminatedUnion("mode", [
 export type ProviderAuthSelection = z.infer<typeof providerAuthSelectionSchema>;
 export const providerAuthModeSchema = z.enum(["provider_account", "api_key"]);
 export type ProviderAuthMode = z.infer<typeof providerAuthModeSchema>;
-export type SessionProviderAuthMode = ProviderAuthMode | "legacy_scoped_oauth";
+/**
+ * The auth a session resolved for a provider. Beyond the selectable modes:
+ * `legacy_scoped_oauth` is the pre-account OpenAI/xAI path, and
+ * `harness_sign_in` means no credential is bound; the harness signs in itself
+ * inside the session (Google on Antigravity before the user has connected an
+ * account, and Google on every harness that cannot run it).
+ */
+export type SessionProviderAuthMode = ProviderAuthMode | "legacy_scoped_oauth" | "harness_sign_in";
 
 /** Closed, bounded map: one optional selection for each supported subscription provider. */
 export const modelProviderSelectionsSchema = z.strictObject({
   openai: providerAuthSelectionSchema.optional(),
   xai: providerAuthSelectionSchema.optional(),
   anthropic: providerAuthSelectionSchema.optional(),
+  google: providerAuthSelectionSchema.optional(),
 });
 export type ModelProviderSelections = z.infer<typeof modelProviderSelectionsSchema>;
 
@@ -95,7 +125,7 @@ export const modelProviderAccountSchema = z.strictObject({
 export type ModelProviderAccount = z.infer<typeof modelProviderAccountSchema>;
 
 export type ModelProviderAccountReconnectMethod =
-  "device_authorization" | "authorization_code" | "refresh_token";
+  "device_authorization" | "authorization_code" | "harness_sign_in" | "refresh_token";
 
 /**
  * Canonical reconnect capability for provider accounts.
@@ -180,6 +210,11 @@ export const sessionModelProviderAuthSchema = z.discriminatedUnion("authMode", [
   z.strictObject({
     provider: subscriptionProviderIdSchema,
     authMode: z.literal("legacy_scoped_oauth"),
+    ...sessionModelProviderAuthRoutingSchema,
+  }),
+  z.strictObject({
+    provider: subscriptionProviderIdSchema,
+    authMode: z.literal("harness_sign_in"),
     ...sessionModelProviderAuthRoutingSchema,
   }),
 ]);

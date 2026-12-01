@@ -47,6 +47,7 @@ def test_image_bin_directory_heads_the_launch_path(provider):
         "rg",
         "google-chrome",
         "codex",
+        "agy",
         "opencode",
     ):
         assert f"/opt/openinspect/bin/{command}" in tools
@@ -99,6 +100,21 @@ def test_codex_pin_matches_protocol_and_requires_checksum():
     assert f'CODEX_VERSION = "{tools["codex"]["version"]}"' in source
     tools["codex"]["sha256"] = "invalid"
     with pytest.raises(ValueError, match="SHA-256"):
+        validate_toolchain(tools)
+
+
+def test_antigravity_pin_matches_harness_and_requires_checksum_and_build():
+    tools = json.loads((REPO_ROOT / "packages/sandbox-images/toolchain.json").read_text())
+    source = (
+        REPO_ROOT / "packages/sandbox-runtime/src/sandbox_runtime/harness/antigravity/env.py"
+    ).read_text()
+    assert f'AGY_VERSION = "{tools["antigravity"]["version"]}"' in source
+    broken = json.loads(json.dumps(tools))
+    broken["antigravity"]["sha256"] = "invalid"
+    with pytest.raises(ValueError, match="SHA-256"):
+        validate_toolchain(broken)
+    tools["antigravity"]["build"] = "latest"
+    with pytest.raises(ValueError, match="build"):
         validate_toolchain(tools)
 
 

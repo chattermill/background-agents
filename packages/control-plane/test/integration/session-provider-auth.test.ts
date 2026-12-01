@@ -86,6 +86,7 @@ describe("session provider auth persistence", () => {
     await expect(new SessionIndexStore(env.DB).getCompleteProviderAuth(sessionId)).resolves.toEqual(
       [
         { provider: "anthropic", authMode: "api_key", selectionSource: "api_key_fallback" },
+        { provider: "google", authMode: "harness_sign_in", selectionSource: "harness_fallback" },
         {
           provider: "openai",
           authMode: "provider_account",

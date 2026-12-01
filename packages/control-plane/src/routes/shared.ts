@@ -120,6 +120,7 @@ const AUDITED_ALLOWED_PERMISSIONS = new Set<PermissionId>([
   "mcp_servers.manage",
   "models.preferences.manage",
   "provider_accounts.manage",
+  "provider_accounts.manage_own",
   "repositories.images.manage",
   "repositories.secrets.manage",
   "repositories.settings.manage",

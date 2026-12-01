@@ -73,6 +73,8 @@ export const PERSONAL_ACCESS_TOKEN_GRANTABILITY = {
   "memories.manage_own": "grantable",
   "models.preferences.manage": "withheld",
   "provider_accounts.manage": "withheld",
+  // Removing or re-pointing a personal subscription stays with the signed-in user.
+  "provider_accounts.manage_own": "withheld",
   "provider_accounts.read": "grantable",
   "repositories.images.manage": "withheld",
   "repositories.read": "grantable",

@@ -5,6 +5,8 @@ import {
   getHarnessCapabilities,
   getHarnessReasoningConfig,
   getValidHarnessOrDefault,
+  harnessRunsOnOwnerSubscription,
+  OWNER_SUBSCRIPTION_PROMPT_MESSAGE,
 } from "@open-inspect/shared/harnesses";
 import { inheritReasoningEffort } from "../harness-admission";
 import { generateId, hashToken } from "../auth/crypto";
@@ -459,7 +461,9 @@ export class SessionMessageQueue {
       message.reasoning_effort ?? inheritedReasoningEffort
     );
     const authenticationError =
-      harnessIncompatibility?.message ?? (await this.getProviderAuthenticationError(resolvedModel));
+      harnessIncompatibility?.message ??
+      this.ownerSubscriptionPromptError(message.author_canonical_user_id ?? null) ??
+      (await this.getProviderAuthenticationError(resolvedModel));
     if (!this.mayDispatch()) return;
     if (this.repository.getSession()?.budget_exhausted === 1) return;
     if (authenticationError) {
@@ -921,6 +925,12 @@ export class SessionMessageQueue {
       // mutable model/auth policy is consulted: it is not new work.
       const duplicate = this.findDuplicatePrompt(data, requestFingerprint);
       if (duplicate) return duplicate;
+      const ownerError = this.ownerSubscriptionPromptError(
+        data.promptAccountUserId !== undefined
+          ? data.promptAccountUserId
+          : (data.canonicalUserId ?? data.participant.canonical_user_id ?? null)
+      );
+      if (ownerError) throw new HarnessModelIncompatibleError(ownerError);
       const modelError = await this.getProviderAuthenticationError(
         data.model || session?.model || DEFAULT_MODEL
       );
@@ -1046,6 +1056,20 @@ export class SessionMessageQueue {
    * Called in the insert's transaction, after the request's last await: a deduplicated
    * or conflicting retry may carry an older snapshot than a later request already stored.
    */
+  /**
+   * On a harness that runs on its owner's personal subscription (Antigravity),
+   * only the session owner may prompt; anyone else would spend the owner's
+   * individual entitlement. Null when the prompt may proceed.
+   */
+  private ownerSubscriptionPromptError(authorCanonicalUserId: string | null): string | null {
+    const harness = getValidHarnessOrDefault(this.repository.getSession()?.harness);
+    if (!harnessRunsOnOwnerSubscription(harness)) return null;
+    const owner = this.participantRepository
+      .listParticipants()
+      .find((participant) => participant.role === "owner")?.canonical_user_id;
+    return owner && authorCanonicalUserId === owner ? null : OWNER_SUBSCRIPTION_PROMPT_MESSAGE;
+  }
+
   private storeAdmittedIdentity(data: EnqueuePromptCoreData): ParticipantRow {
     const { participant, canonicalUserId, scmEnrichment } = data;
     if (!canonicalUserId && scmEnrichment === undefined) return participant;

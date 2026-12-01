@@ -50,11 +50,11 @@ describe("route policy table", () => {
   });
 
   it("publishes the complete canonical route catalog", () => {
-    expect(routes).toHaveLength(270);
+    expect(routes).toHaveLength(275);
 
     const paths = routes.map((route) => route.path);
-    expect(new Set(paths).size).toBe(207);
-    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(270);
+    expect(new Set(paths).size).toBe(210);
+    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(275);
     expect(routeFor("POST", "/sessions/session-1/sandbox-bootstrap")).toMatchObject({
       authentication: { kind: "handler-authenticated" },
       supportedScmProviders: "all",
@@ -624,6 +624,10 @@ describe("route policy table", () => {
     ["GET", "/model-provider-accounts/legacy-credentials", "user"],
     ["GET", "/model-provider-account-defaults", "user"],
     ["PUT", "/model-provider-account-defaults/openai", "user"],
+    ["GET", "/me/model-provider-account-defaults", "user"],
+    ["PUT", "/me/model-provider-account-defaults/google", "user"],
+    ["DELETE", "/me/model-provider-account-defaults/google", "user"],
+    ["DELETE", `/me/model-provider-accounts/${"0".repeat(32)}`, "user"],
   ])("owns the auth policy for %s %s", (method, path, expectedKind) => {
     expect(routeFor(method, path)?.authentication.kind).toBe(expectedKind);
   });
@@ -659,6 +663,7 @@ describe("route policy table", () => {
     ["GET", "/sessions/session-1/sandbox-skills"],
     ["POST", "/sessions/session-1/provider-auth/openai/access-token"],
     ["POST", "/sessions/session-1/provider-auth/anthropic/runtime-credential"],
+    ["PUT", "/sessions/session-1/provider-auth/google/runtime-credential"],
   ])("requires the bound sandbox for %s %s", (method, path) => {
     const { route, params } = matchRoute(routes, method, path)!;
     expect(route.authentication.kind).toBe("sandbox");
@@ -720,6 +725,12 @@ describe("route policy table", () => {
       routeFor("POST", "/sessions/session-1/provider-auth/anthropic/runtime-credential")
         ?.cacheControl
     ).toBe("no-store");
+    expect(
+      routeFor("PUT", "/sessions/session-1/provider-auth/google/runtime-credential")?.cacheControl
+    ).toBe("no-store");
+    expect(routeFor("GET", "/me/model-provider-account-defaults")?.cacheControl).toBe(
+      "private, no-store"
+    );
   });
 
   it.each([

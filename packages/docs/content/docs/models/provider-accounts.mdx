@@ -1,6 +1,6 @@
 ---
 title: Provider accounts and API keys
-description: Connect ChatGPT, SuperGrok, and Claude subscriptions as installation-wide provider accounts, set defaults for unattended sessions, and manage account lifecycle.
+description: Connect ChatGPT, SuperGrok, and Claude subscriptions as installation-wide provider accounts, sign in to a personal Google AI subscription from an Antigravity session, set defaults for unattended sessions, and manage account lifecycle.
 audience: admin
 owner: security
 status: published
@@ -12,6 +12,7 @@ relatedCode:
   - packages/web/src/components/settings/provider-device-authorization-dialog.tsx
   - packages/web/src/components/settings/provider-authorization-code-dialog.tsx
   - packages/web/src/components/provider-auth-controls.tsx
+  - packages/control-plane/src/routes/provider-runtime-credentials.ts
   - docs/OPENAI_MODELS.md
   - docs/GROK_MODELS.md
   - docs/CLAUDE_AGENT.md
@@ -24,12 +25,15 @@ This page shows you how to authenticate model providers with either an API key o
 
 ## Two ways to authenticate a provider
 
-| Mode              | How it is configured                                                                                                                                                                 | Where it applies                                                                                                                         |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| API key           | Add the provider's key as a global, repository, or environment secret under Settings › Secrets (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, and the opt-in provider keys). | Every provider. The only option for OpenCode Zen, OpenCode Go, Kimi Coding Plan, Z.AI Coding Plan, and DeepSeek.                         |
-| Connected account | Connect a subscription under Settings › Accounts (provider accounts). Credentials stay in the control plane, encrypted and write-only.                                               | OpenAI (ChatGPT) on OpenCode and Codex sessions; xAI (SuperGrok) on OpenCode sessions; Anthropic (Claude) on Claude Agent sessions only. |
+| Mode                    | How it is configured                                                                                                                                                                 | Where it applies                                                                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| API key                 | Add the provider's key as a global, repository, or environment secret under Settings › Secrets (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, and the opt-in provider keys). | Every provider. The only option for OpenCode Zen, OpenCode Go, Kimi Coding Plan, Z.AI Coding Plan, and DeepSeek.                         |
+| Connected account       | Connect a subscription under Settings › Accounts (provider accounts). Credentials stay in the control plane, encrypted and write-only.                                               | OpenAI (ChatGPT) on OpenCode and Codex sessions; xAI (SuperGrok) on OpenCode sessions; Anthropic (Claude) on Claude Agent sessions only. |
+| Personal Google account | Sign in from an Antigravity session. Not connected from Settings.                                                                                                                    | Google AI on Antigravity sessions only. Google has no API-key mode.                                                                      |
 
 Provider accounts are installation-wide: every admitted user can select them, and they are not scoped to a repository or private to whoever connected them. Viewing the page needs `provider_accounts.read`; connecting and managing accounts needs `provider_accounts.manage`.
+
+Google accounts are the exception: each one is personal. See [Google AI (Antigravity)](#google-ai-antigravity).
 
 ## Prerequisites
 
@@ -88,6 +92,24 @@ The account is created as **Claude account**. Use **Rename** afterwards.
 
 </Tab>
 </Tabs>
+
+## Google AI (Antigravity)
+
+A Google account is one person's Google AI subscription (Free, Pro, or Ultra), used only by the [Antigravity harness](/models/agent-harnesses#antigravity-sessions).
+
+|                        | Installation accounts (ChatGPT, SuperGrok, Claude) | Google accounts                                                                                                    |
+| ---------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| How it is connected    | **Add account** in Settings › Accounts             | Signing in from your first Antigravity session; there is no **Add account** option                                 |
+| Who can see and use it | Every admitted user                                | Only the user who signed in                                                                                        |
+| Default                | One installation default per provider              | Each user's own default; the first sign-in sets it                                                                 |
+| Permission to manage   | `provider_accounts.manage`                         | `provider_accounts.manage_own` (Members and above; never granted to personal access tokens), for your own accounts |
+| Automated sessions     | Follow the provider's **Automated authentication** | Use the owner's default; refused when the owner has none                                                           |
+
+The Google card in Settings › Accounts lists your own Google accounts, with **Make default** and **Remove**. In place of a connect button it reads: "Sign in from an Antigravity session: start a session on the Antigravity harness and follow the sign-in link."
+
+- Signing in again with the same Google address updates the existing account and returns it to **Ready**.
+- The Google address is a label within your own accounts, not an identity: another user signing in with the same address gets a separate account of their own.
+- **Verify** is not offered: OpenInspect never calls Google with the stored credential. The Antigravity CLI refreshes its own access tokens.
 
 ## Account list
 

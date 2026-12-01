@@ -92,6 +92,12 @@ class CodexStagerConfig:
 
 
 @dataclass(frozen=True)
+class AntigravityStagerConfig:
+    has_repository: bool
+    mcp_servers: tuple[Mapping[str, Any], ...]
+
+
+@dataclass(frozen=True)
 class ManagedSkillsConfig:
     control_plane_url: str
     sandbox_token: str
@@ -223,6 +229,11 @@ class RuntimeConfig:
 
     def codex_stager_config(self) -> CodexStagerConfig:
         return CodexStagerConfig(
+            has_repository=self.has_repository, mcp_servers=self._mcp_servers()
+        )
+
+    def antigravity_stager_config(self) -> AntigravityStagerConfig:
+        return AntigravityStagerConfig(
             has_repository=self.has_repository, mcp_servers=self._mcp_servers()
         )
 

@@ -165,10 +165,11 @@ function providerAuthRows(modes: {
   openai: SessionProviderAuthMode;
   xai: SessionProviderAuthMode;
   anthropic?: SessionProviderAuthMode;
+  google?: SessionProviderAuthMode;
 }): D1Row[] {
-  return (["openai", "xai", "anthropic"] as const).map((provider) => ({
+  return (["openai", "xai", "anthropic", "google"] as const).map((provider) => ({
     provider,
-    auth_mode: modes[provider] ?? "api_key",
+    auth_mode: modes[provider] ?? (provider === "google" ? "harness_sign_in" : "api_key"),
     provider_account_id: modes[provider] === "provider_account" ? "1".repeat(32) : null,
     selection_source: "explicit",
     inherited_from_session_id: null,

@@ -949,3 +949,24 @@ export function IntegrationsIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+/** Neutral orbit glyph for the Antigravity harness; deliberately not a vendor mark. */
+export function OrbitIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      role="img"
+      className={className}
+      viewBox="0 0 24 24"
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      {...props}
+    >
+      <title>Antigravity</title>
+      <ellipse cx="12" cy="12" rx="10" ry="4.5" transform="rotate(-30 12 12)" />
+      <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}

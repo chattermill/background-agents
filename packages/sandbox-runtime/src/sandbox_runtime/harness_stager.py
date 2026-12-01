@@ -21,7 +21,11 @@ if TYPE_CHECKING:
 
     from .mcp_packages import McpPackageInstaller
     from .repo_config import RepoEntry
-    from .runtime_config import ClaudeStagerConfig, CodexStagerConfig
+    from .runtime_config import (
+        AntigravityStagerConfig,
+        ClaudeStagerConfig,
+        CodexStagerConfig,
+    )
 
 BUNDLED_SKILLS_PATH = Path("/app/sandbox_runtime/skills")
 
@@ -82,7 +86,7 @@ class HarnessStager(ABC):
 
     def __init__(
         self,
-        config: ClaudeStagerConfig | CodexStagerConfig,
+        config: ClaudeStagerConfig | CodexStagerConfig | AntigravityStagerConfig,
         log: Any,
         *,
         config_dir: Path,

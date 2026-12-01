@@ -1,0 +1,14 @@
+import { isPersonalProvider } from "@open-inspect/shared/types/provider-accounts";
+import {
+  providerAccountSettingsProxy,
+  validSubscriptionProvider,
+} from "@/lib/provider-account-proxy";
+
+type Params = { provider: string };
+const { PUT, DELETE } = providerAccountSettingsProxy<Params>(
+  ({ provider }) => `/me/model-provider-account-defaults/${encodeURIComponent(provider)}`,
+  "personal provider account default",
+  ({ provider }) => validSubscriptionProvider(provider) && isPersonalProvider(provider)
+);
+
+export { DELETE, PUT };

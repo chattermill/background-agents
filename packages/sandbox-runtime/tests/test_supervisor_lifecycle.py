@@ -265,7 +265,7 @@ async def test_session_boot_checks_catalog_without_forcing_refresh(tmp_path, mon
     supervisor_module.ensure_model_catalog.assert_awaited_once_with(os.environ, supervisor.log)
 
 
-@pytest.mark.parametrize("harness", ["opencode", "codex", "claude"])
+@pytest.mark.parametrize("harness", ["opencode", "codex", "claude", "antigravity"])
 @pytest.mark.parametrize("mode", [BootMode.FRESH, BootMode.REPO_IMAGE, BootMode.SNAPSHOT_RESTORE])
 async def test_catalog_recovery_precedes_harness_start(tmp_path, monkeypatch, harness, mode):
     events = []
@@ -280,7 +280,7 @@ async def test_catalog_recovery_precedes_harness_start(tmp_path, monkeypatch, ha
 
     # A failed recovery is nonfatal, but always finishes before a turn can start.
     assert await supervisor.run() is True
-    if harness == "claude":
+    if harness in {"claude", "antigravity"}:
         supervisor_module.ensure_model_catalog.assert_not_awaited()
     else:
         assert events.index("catalog") < events.index("opencode") < events.index("bridge")

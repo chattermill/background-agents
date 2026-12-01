@@ -37,6 +37,9 @@ describe("memory tool specs", () => {
   it("names tools as each harness exposes them", () => {
     expect(harnessMemoryToolName("opencode", "memory_read")).toBe("memory_read");
     expect(harnessMemoryToolName("claude", "memory_read")).toBe("mcp__oi__memory_read");
+    expect(harnessMemoryToolName("codex", "memory_read")).toBe("memory_read");
+    expect(harnessMemoryToolName("antigravity", "memory_read")).toBe("mcp_oi_memory_read");
+    expect(harnessMemoryToolName("antigravity", "memory_search")).toBe("mcp_oi_memory_search");
   });
 
   it("limits writes to user-taught or hard-won knowledge and reports proposals for review", () => {

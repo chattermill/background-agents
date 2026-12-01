@@ -1,7 +1,7 @@
 /**
  * Agent-facing memory tool contract.
  *
- * This module is the single definition of the memory tools both sandbox harnesses expose. The
+ * This module is the single definition of the memory tools every sandbox harness exposes. The
  * sandbox runtime cannot import TypeScript, so `npm run generate:memory-contract -w
  * @open-inspect/shared` writes the derived contract (tool specs, sandbox schema version, and
  * runtime limits) into the runtime package as JSON. `memory-tools.test.ts` fails when it is
@@ -66,6 +66,9 @@ export function harnessMemoryToolName(harness: HarnessId, tool: MemoryToolName):
     case "codex":
       // Codex receives the same tools in the `oi` dynamic-tool namespace.
       return tool;
+    case "antigravity":
+      // Antigravity names MCP tools `mcp_<server>_<tool>`; runtime tools come from the `oi` server.
+      return `mcp_oi_${tool}`;
     default: {
       const exhaustive: never = harness;
       throw new Error(`Unknown harness: ${String(exhaustive)}`);
@@ -80,7 +83,7 @@ export interface MemoryToolSpec {
   path: string;
   inputSchema: Record<string, unknown>;
 }
-/** Everything the sandbox runtime needs from this contract, generated for both harnesses. */
+/** Everything the sandbox runtime needs from this contract, generated for every harness. */
 export interface MemorySandboxContract {
   tools: MemoryToolSpec[];
   /** The `schemaVersion` the runtime accepts on rendered memory responses. */

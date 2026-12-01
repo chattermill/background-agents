@@ -278,3 +278,53 @@ describe("ProviderAuthControls harness capabilities", () => {
     expect(screen.getByRole("combobox")).toHaveTextContent("Owner Claude");
   });
 });
+
+describe("ProviderAuthControls for a personal Google subscription", () => {
+  const googleAccount = {
+    ...account,
+    id: "g".repeat(32).replace(/g/g, "c"),
+    provider: "google" as const,
+    displayName: "me@example.com",
+    externalAccountId: "me@example.com",
+  };
+
+  it("does not appear on a harness that cannot run Google", () => {
+    const { container } = render(
+      <ProviderAuthControls
+        provider="google"
+        harness="opencode"
+        accounts={[googleAccount]}
+        onChange={vi.fn()}
+      />
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("offers only connected accounts on Antigravity, never an API key", async () => {
+    render(
+      <ProviderAuthControls
+        variant="menu"
+        provider="google"
+        harness="antigravity"
+        accounts={[googleAccount, account]}
+        onChange={vi.fn()}
+      />
+    );
+    const trigger = screen.getByRole("button", { name: /Google authentication options/ });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    const authenticationMenu = await screen.findByRole("menuitem", {
+      name: "Google authentication",
+    });
+    authenticationMenu.focus();
+    fireEvent.keyDown(authenticationMenu, { key: "ArrowRight" });
+
+    expect(
+      await screen.findByRole("menuitemradio", { name: "me@example.com" })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitemradio", { name: "Use default: Sign in during the session" })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("menuitemradio", { name: "No account" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitemradio", { name: "Team ChatGPT" })).not.toBeInTheDocument();
+  });
+});

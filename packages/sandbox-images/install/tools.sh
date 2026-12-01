@@ -52,3 +52,12 @@ mkdir -p /opt/openinspect/codex
 tar -xzf "$download_dir/codex.tar.gz" -C /opt/openinspect/codex
 ln -sf /opt/openinspect/codex/bin/codex /usr/local/bin/codex
 ln -sf /opt/openinspect/codex/bin/codex /opt/openinspect/bin/codex
+
+# The Antigravity CLI ships as one self-contained binary named "antigravity".
+download_checked "https://storage.googleapis.com/antigravity-public/antigravity-cli/$ANTIGRAVITY_VERSION-$ANTIGRAVITY_BUILD/linux-x64/cli_linux_x64.tar.gz" "$ANTIGRAVITY_SHA256" "$download_dir/antigravity.tar.gz"
+mkdir -p /opt/openinspect/antigravity
+tar -xzf "$download_dir/antigravity.tar.gz" -C /opt/openinspect/antigravity
+mv /opt/openinspect/antigravity/antigravity /opt/openinspect/antigravity/agy
+chmod 0755 /opt/openinspect/antigravity/agy
+ln -sf /opt/openinspect/antigravity/agy /usr/local/bin/agy
+ln -sf /opt/openinspect/antigravity/agy /opt/openinspect/bin/agy

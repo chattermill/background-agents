@@ -92,3 +92,21 @@ describe("Codex model selection", () => {
     ).toBe("unavailable");
   });
 });
+
+describe("Antigravity model selection", () => {
+  const options: ModelCategory[] = [
+    { category: "Anthropic", models: [{ id: DEFAULT_MODEL, name: "Default", description: "" }] },
+    {
+      category: "Google (Antigravity)",
+      models: [{ id: "google/gemini-4-neon", name: "Gemini 4 Neon", description: "Google" }],
+    },
+  ];
+
+  it("offers only Google models on Antigravity", () => {
+    expect(filterModelOptionsForHarness("antigravity", options)).toEqual([options[1]]);
+  });
+
+  it("never offers Google models on other harnesses", () => {
+    expect(filterModelOptionsForHarness("opencode", options)).toEqual([options[0]]);
+  });
+});

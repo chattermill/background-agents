@@ -252,6 +252,10 @@ export class AnthropicModelProviderAccountAdapter implements ModelProviderAccoun
     return {};
   }
 
+  storedRuntimeSecret(credential: AnthropicProviderCredential) {
+    return { secret: credential.token, expiresAt: credential.expiresAt };
+  }
+
   validateExternalIdentity(actual: string | undefined, expected: string | null): void {
     if (actual && expected && actual !== expected) {
       throw new ProviderIdentityError("Anthropic account identity did not match");

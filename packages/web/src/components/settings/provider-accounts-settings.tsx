@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+  isPersonalProvider,
   modelProviderAccountReconnectMethod,
   STATIC_CREDENTIAL_PROVIDER_IDS,
   SUBSCRIPTION_PROVIDER_DISPLAY_METADATA,
@@ -74,7 +75,8 @@ type ConnectionStrategy = {
   reconnect: (account: ModelProviderAccount) => Connection;
 };
 
-const CONNECTION_STRATEGIES: Record<SubscriptionProviderId, ConnectionStrategy> = {
+/** Personal providers (Google) are never connected from Settings, so they have no strategy. */
+const CONNECTION_STRATEGIES: Partial<Record<SubscriptionProviderId, ConnectionStrategy>> = {
   openai: {
     add: () => ({ kind: "device", target: { provider: "openai", operation: "create" } }),
     reconnect: (account) => ({
@@ -119,6 +121,98 @@ const CONNECTION_STRATEGIES: Record<SubscriptionProviderId, ConnectionStrategy> 
     }),
   },
 };
+
+/** How a personal provider's account is connected, shown where other providers offer Connect. */
+export const HARNESS_SIGN_IN_INSTRUCTIONS =
+  "Sign in from an Antigravity session: start a session on the Antigravity harness and follow the sign-in link.";
+
+function PersonalProviderCard({
+  provider,
+  subscriptionName,
+  accounts,
+  defaultAccountId,
+  saving,
+  onMakeDefault,
+  onRemove,
+}: {
+  provider: SubscriptionProviderId;
+  subscriptionName: string;
+  accounts: ModelProviderAccount[];
+  defaultAccountId: string | undefined;
+  saving: boolean;
+  onMakeDefault: (account: ModelProviderAccount) => void;
+  onRemove: (account: ModelProviderAccount) => void;
+}) {
+  return (
+    <section
+      className="overflow-hidden rounded-md border border-border-muted"
+      aria-label={`${subscriptionName} accounts`}
+    >
+      <div className="border-b border-border-muted p-4">
+        <h3 className="flex items-center gap-2 font-medium text-foreground">
+          <SubscriptionProviderIcon provider={provider} className="size-5 text-primary" />
+          {subscriptionName}
+        </h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Your personal subscription. Only your own sessions use it.
+        </p>
+        <p className="mt-2 text-sm text-foreground">{HARNESS_SIGN_IN_INSTRUCTIONS}</p>
+      </div>
+      {accounts.length === 0 ? (
+        <p className="p-4 text-sm text-muted-foreground">No accounts connected.</p>
+      ) : (
+        <div className="divide-y divide-border-muted">
+          {accounts.map((account) => {
+            const isDefault = account.id === defaultAccountId;
+            return (
+              <div key={account.id} className="flex items-start justify-between gap-3 p-4">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="font-medium text-foreground">{account.displayName}</span>
+                    {isDefault && (
+                      <span className="rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">
+                        Default
+                      </span>
+                    )}
+                    {account.status !== "active" && (
+                      <span className="rounded bg-warning-muted px-1.5 py-0.5 text-xs text-warning">
+                        {accountStatusLabel(account.status)}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Used {relativeDateLabel(account.lastUsedAt)}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {account.status === "active" && !isDefault && (
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      disabled={saving}
+                      onClick={() => onMakeDefault(account)}
+                    >
+                      Make default
+                    </Button>
+                  )}
+                  <Button
+                    size="xs"
+                    variant="subtle"
+                    className="text-destructive"
+                    disabled={saving}
+                    onClick={() => onRemove(account)}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
 
 function connectionKey(
   target: ProviderDeviceAuthorizationTarget | ProviderAuthorizationCodeTarget
@@ -260,6 +354,10 @@ export function ProviderAccountsSettings() {
     if (!operationInFlightRef.current) setConfirm(next);
   }
 
+  const installationProviders = providers.filter((item) => !isPersonalProvider(item.provider));
+  const personalProviders = providers.filter((item) => isPersonalProvider(item.provider));
+  const installationAccounts = accounts.filter((account) => !isPersonalProvider(account.provider));
+
   if (loading) return <p className="text-sm text-muted-foreground">Loading provider accounts...</p>;
   if (error) return <ErrorBanner role="alert">Failed to load provider accounts.</ErrorBanner>;
 
@@ -318,31 +416,35 @@ export function ProviderAccountsSettings() {
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-64">
                     <DropdownMenuLabel>Subscriptions</DropdownMenuLabel>
-                    {providers.map((provider) => (
-                      <DropdownMenuItem
-                        key={provider.provider}
-                        disabled={saving}
-                        onSelect={() =>
-                          beginConnection(CONNECTION_STRATEGIES[provider.provider].add())
-                        }
-                      >
-                        <SubscriptionProviderIcon
-                          provider={provider.provider}
-                          className="size-5 text-primary"
-                        />
-                        <span>{provider.subscriptionName}</span>
-                      </DropdownMenuItem>
-                    ))}
+                    {installationProviders
+                      .flatMap((provider) => {
+                        const strategy = CONNECTION_STRATEGIES[provider.provider];
+                        return strategy ? [{ provider, strategy }] : [];
+                      })
+                      .map(({ provider, strategy }) => (
+                        <DropdownMenuItem
+                          key={provider.provider}
+                          disabled={saving}
+                          onSelect={() => beginConnection(strategy.add())}
+                        >
+                          <SubscriptionProviderIcon
+                            provider={provider.provider}
+                            className="size-5 text-primary"
+                          />
+                          <span>{provider.subscriptionName}</span>
+                        </DropdownMenuItem>
+                      ))}
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
             </div>
 
-            {accounts.length === 0 ? (
+            {installationAccounts.length === 0 ? (
               <p className="p-4 text-sm text-muted-foreground">No accounts connected.</p>
             ) : (
               <div className="divide-y divide-border-muted">
-                {accounts.map((account) => {
+                {installationAccounts.map((account) => {
+                  const strategy = CONNECTION_STRATEGIES[account.provider];
                   const provider = providers.find((item) => item.provider === account.provider);
                   const providerDefault = defaults.find(
                     (item) => item.provider === account.provider
@@ -412,15 +514,11 @@ export function ProviderAccountsSettings() {
                         </div>
                         {canManage && (
                           <div className="flex shrink-0 items-center gap-1.5">
-                            {account.status === "reconnect_required" && (
+                            {account.status === "reconnect_required" && strategy && (
                               <Button
                                 size="xs"
                                 disabled={saving}
-                                onClick={() =>
-                                  beginConnection(
-                                    CONNECTION_STRATEGIES[account.provider].reconnect(account)
-                                  )
-                                }
+                                onClick={() => beginConnection(strategy.reconnect(account))}
                               >
                                 Reconnect
                               </Button>
@@ -452,14 +550,10 @@ export function ProviderAccountsSettings() {
                                 </Button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
-                                {account.status !== "reconnect_required" && (
+                                {account.status !== "reconnect_required" && strategy && (
                                   <DropdownMenuItem
                                     disabled={saving}
-                                    onSelect={() =>
-                                      beginConnection(
-                                        CONNECTION_STRATEGIES[account.provider].reconnect(account)
-                                      )
-                                    }
+                                    onSelect={() => beginConnection(strategy.reconnect(account))}
                                   >
                                     Reconnect
                                   </DropdownMenuItem>
@@ -566,6 +660,26 @@ export function ProviderAccountsSettings() {
             )}
           </section>
 
+          {personalProviders.map((provider) => (
+            <PersonalProviderCard
+              key={provider.provider}
+              provider={provider.provider}
+              subscriptionName={provider.subscriptionName}
+              accounts={accounts.filter((account) => account.provider === provider.provider)}
+              defaultAccountId={
+                defaults.find((item) => item.provider === provider.provider)?.providerAccountId
+              }
+              saving={saving}
+              onMakeDefault={(account) =>
+                void run(
+                  () => setProviderAccountDefault(account.provider, account.id, "provider_account"),
+                  "Default updated"
+                )
+              }
+              onRemove={(account) => beginConfirmation({ account, action: "archive" })}
+            />
+          ))}
+
           <section className="overflow-hidden rounded-md border border-border-muted">
             <div className="border-b border-border-muted p-4">
               <h3 className="font-medium text-foreground">Automated sessions</h3>
@@ -574,7 +688,7 @@ export function ProviderAccountsSettings() {
               </p>
             </div>
             <div className="divide-y divide-border-muted">
-              {providers.map((provider) => {
+              {installationProviders.map((provider) => {
                 const providerDefault = defaults.find(
                   (item) => item.provider === provider.provider
                 );
@@ -716,17 +830,27 @@ export function ProviderAccountsSettings() {
         />
       )}
 
-      <AlertDialog open={canManage && !!confirm} onOpenChange={(open) => !open && setConfirm(null)}>
+      <AlertDialog
+        open={!!confirm && (canManage || isPersonalProvider(confirm.account.provider))}
+        onOpenChange={(open) => !open && setConfirm(null)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {confirm?.action === "archive" ? "Archive" : "Disable"} this account?
+              {confirm?.action !== "archive"
+                ? "Disable"
+                : confirm && isPersonalProvider(confirm.account.provider)
+                  ? "Remove"
+                  : "Archive"}{" "}
+              this account?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {confirm?.account.provider === "anthropic"
-                ? ANTHROPIC_CREDENTIAL_ROTATION_WARNING
-                : "Running sessions may retain issued access until it expires."}{" "}
-              Defaults and pinned automations can cause a conflict and must be updated first.
+              {confirm && isPersonalProvider(confirm.account.provider)
+                ? "Running sessions keep the credential they already have. New sessions will ask you to sign in again."
+                : (confirm?.account.provider === "anthropic"
+                    ? ANTHROPIC_CREDENTIAL_ROTATION_WARNING
+                    : "Running sessions may retain issued access until it expires.") +
+                  " Defaults and pinned automations can cause a conflict and must be updated first."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -739,13 +863,21 @@ export function ProviderAccountsSettings() {
                   void run(
                     () =>
                       confirm.action === "archive"
-                        ? archiveProviderAccount(confirm.account.id)
+                        ? archiveProviderAccount(confirm.account.id, confirm.account.provider)
                         : runProviderAccountAction(confirm.account.id, "disable"),
-                    confirm.action === "archive" ? "Account archived" : "Account disabled"
+                    confirm.action !== "archive"
+                      ? "Account disabled"
+                      : isPersonalProvider(confirm.account.provider)
+                        ? "Account removed"
+                        : "Account archived"
                   );
               }}
             >
-              {confirm?.action === "archive" ? "Archive" : "Disable"}
+              {confirm?.action !== "archive"
+                ? "Disable"
+                : isPersonalProvider(confirm.account.provider)
+                  ? "Remove"
+                  : "Archive"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

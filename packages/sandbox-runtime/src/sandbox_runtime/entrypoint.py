@@ -10,6 +10,7 @@ import signal
 from typing import TYPE_CHECKING, Any
 
 from .agent_bridge_process import AgentBridgeProcess
+from .antigravity_stager import AntigravityStager, resolve_antigravity_state_dir
 from .boot_events import BootEventLog
 from .browser_desktop import BrowserDesktop
 from .claude_stager import ClaudeStager, isolated_claude_config_dir, resolve_claude_config_dir
@@ -17,6 +18,7 @@ from .code_server import CodeServer
 from .codex_stager import CodexStager, resolve_codex_config_dir
 from .constants import VNC_DISPLAY, VNC_PASSWORD_ENV_VAR
 from .docker_service import DockerService
+from .harness.antigravity.env import skills_dir as antigravity_skills_dir
 from .harness.base import HarnessId, HarnessProcessOwner
 from .image_build_context_start import (
     IMAGE_BUILD_CONTEXT_START_ARGUMENT,
@@ -79,6 +81,13 @@ def build_harness_process(
                 config_dir=resolve_codex_config_dir(),
                 mcp_packages=McpPackageInstaller(log),
             )
+        case HarnessId.ANTIGRAVITY:
+            return AntigravityStager(
+                config.antigravity_stager_config(),
+                log,
+                config_dir=resolve_antigravity_state_dir(),
+                mcp_packages=McpPackageInstaller(log),
+            )
     raise ValueError(f"Unsupported harness: {config.harness}")
 
 
@@ -108,11 +117,15 @@ def harness_config_dir(harness: HarnessId, claude_config_dir: Path | None) -> Pa
             return claude_config_dir
         case HarnessId.CODEX:
             return resolve_codex_config_dir()
+        case HarnessId.ANTIGRAVITY:
+            return resolve_antigravity_state_dir()
     raise ValueError(f"Unsupported harness: {harness}")
 
 
 def managed_skills_destination(harness: HarnessId, claude_config_dir: Path | None) -> Path:
     """Where managed skills land: each harness discovers skills from its own tree."""
+    if harness is HarnessId.ANTIGRAVITY:
+        return antigravity_skills_dir(resolve_antigravity_state_dir())
     return harness_config_dir(harness, claude_config_dir) / "skills"
 
 

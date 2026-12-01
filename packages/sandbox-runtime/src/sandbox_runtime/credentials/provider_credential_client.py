@@ -135,6 +135,44 @@ class RuntimeCredentialClient:
             expires_at=expires_at if isinstance(expires_at, int) else None,
         )
 
+    async def store(self, provider: str, secret: str) -> None:
+        """Save a credential the harness obtained in-session as the session owner's account.
+
+        Only providers whose sign-in runs inside the sandbox (``google``) accept
+        this; the control plane binds it to the session's owner. Never logged.
+        """
+        headers = {
+            "Authorization": f"Bearer {self._auth_token}",
+            "X-Sandbox-ID": self._sandbox_id,
+        }
+        body = {"secret": secret}
+        try:
+            if self._http_client is not None:
+                response = await self._http_client.put(
+                    self._url(provider), headers=headers, json=body, timeout=self._timeout_seconds
+                )
+            else:
+                async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
+                    response = await client.put(self._url(provider), headers=headers, json=body)
+        except httpx.HTTPError as error:
+            raise RuntimeCredentialUnavailable(str(error)) from error
+        if response.status_code in RETRYABLE_STATUSES or response.status_code >= 500:
+            raise RuntimeCredentialUnavailable(
+                f"control plane returned HTTP {response.status_code} saving the {provider} credential"
+            )
+        if response.status_code not in (200, 201):
+            detail = ""
+            try:
+                payload = response.json()
+                if isinstance(payload, dict) and isinstance(payload.get("error"), str):
+                    detail = payload["error"][:200]
+            except ValueError:
+                pass
+            raise RuntimeCredentialDenied(
+                detail or f"The control plane refused to save the {provider} sign-in"
+            )
+        self._log.info("provider_credential.stored", provider=provider)
+
     @staticmethod
     def _denial_message(provider: str, response: httpx.Response) -> str:
         return _denial_message(provider, response)

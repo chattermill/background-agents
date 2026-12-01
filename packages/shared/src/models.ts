@@ -634,6 +634,30 @@ export const MODEL_CATALOG = [
     ],
   },
   {
+    category: "Google (Antigravity)",
+    enabledByDefault: false,
+    models: [
+      {
+        id: "google/gemini-4-neon",
+        name: "Gemini 4 Neon",
+        description: "Google",
+        reasoning: { efforts: ["low", "medium", "high", "xhigh"], default: "high" },
+      },
+      {
+        id: "google/gemini-4-carbon",
+        name: "Gemini 4 Carbon",
+        description: "Google",
+        reasoning: { efforts: ["low", "medium", "high", "xhigh"], default: "high" },
+      },
+      {
+        id: "google/gemini-4-hydrogen",
+        name: "Gemini 4 Hydrogen",
+        description: "Google",
+        reasoning: { efforts: ["low", "medium", "high", "xhigh"], default: "high" },
+      },
+    ],
+  },
+  {
     category: "Test",
     enabledByDefault: false,
     hidden: true,

@@ -18,6 +18,7 @@ export type ModelProviderId =
   | "kimi-code-plan-global"
   | "amazon-bedrock"
   | "google-vertex"
+  | "google"
   | "noop";
 
 export type CredentialField = {
@@ -37,7 +38,11 @@ export type CredentialField = {
 export interface ModelProviderDefinition {
   id: ModelProviderId;
   displayName: string;
-  subscription?: { kind: "device_authorization" | "authorization_code" };
+  /**
+   * How a subscription is connected. `harness_sign_in` providers are signed in
+   * from inside a session by the harness itself; Settings never connects them.
+   */
+  subscription?: { kind: "device_authorization" | "authorization_code" | "harness_sign_in" };
   apiKey?: { fields: CredentialField[] };
   /** Model-ID prefixes (including the trailing "/"-less provider segment), usually just the id. */
   modelIdPrefixes: string[];
@@ -103,6 +108,13 @@ export const MODEL_PROVIDERS = [
     displayName: "Kimi Coding Plan",
     apiKey: apiKeyField("KIMI_API_KEY"),
     modelIdPrefixes: ["kimi-code-plan-global"],
+  },
+  {
+    id: "google",
+    displayName: "Google",
+    // Personal Google AI subscription, signed in by the Antigravity harness. No API-key mode.
+    subscription: { kind: "harness_sign_in" },
+    modelIdPrefixes: ["google"],
   },
   {
     id: "noop",

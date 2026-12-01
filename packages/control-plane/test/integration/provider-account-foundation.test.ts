@@ -418,6 +418,7 @@ describe("provider account migration and stores", () => {
     ).resolves.toMatchObject({
       results: [
         { auth_mode: "api_key" },
+        { auth_mode: "harness_sign_in" },
         { auth_mode: "legacy_scoped_oauth" },
         { auth_mode: "legacy_scoped_oauth" },
       ],

@@ -6,7 +6,10 @@ import type {
   ProviderAuthSelection,
   SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
-import { SUBSCRIPTION_PROVIDER_DISPLAY_METADATA } from "@open-inspect/shared/types/provider-accounts";
+import {
+  SUBSCRIPTION_PROVIDER_DISPLAY_METADATA,
+  isPersonalProvider,
+} from "@open-inspect/shared/types/provider-accounts";
 import {
   getHarnessLabel,
   harnessSupportsProviderAuth,
@@ -41,6 +44,7 @@ const DEFAULT_POLICY_LABEL = "Use default";
 const DEFAULT_UNATTENDED = false;
 const DEFAULT_VARIANT = "select";
 const DEFAULT_DISABLED = false;
+const SIGN_IN_POLICY_LABEL = "Sign in during the session";
 
 export function ProviderAuthControls({
   provider,
@@ -68,6 +72,10 @@ export function ProviderAuthControls({
 }) {
   const accountsSelectable =
     harness === undefined || harnessSupportsProviderAuth(harness, provider, "provider_account");
+  // A personal subscription (Google) has no API-key mode and is offered only on a harness
+  // that runs it; elsewhere it does not appear at all.
+  const personal = isPersonalProvider(provider);
+  const offerApiKey = !personal;
   const available = accountsSelectable
     ? accounts.filter(
         (account) =>
@@ -87,7 +95,9 @@ export function ProviderAuthControls({
       ? "No account"
       : defaultValue
         ? (defaultAccount?.displayName ?? "Unavailable account")
-        : undefined;
+        : personal
+          ? SIGN_IN_POLICY_LABEL
+          : undefined;
   const explicitAccount =
     value?.mode === "provider_account"
       ? available.find((account) => account.id === value.accountId)
@@ -101,6 +111,7 @@ export function ProviderAuthControls({
     ? `${policyLabel}: ${effectiveDefaultLabel}`
     : policyLabel;
   const providerName = SUBSCRIPTION_PROVIDER_DISPLAY_METADATA[provider].displayName;
+  if (personal && (harness === undefined || !accountsSelectable)) return null;
   const handleChange = (next: string) => {
     if (disabled) return;
     if (next === POLICY) onChange(undefined);
@@ -150,9 +161,11 @@ export function ProviderAuthControls({
                     <span className="truncate">{account.displayName}</span>
                   </DropdownMenuRadioItem>
                 ))}
-                <DropdownMenuRadioItem value={API_KEY} disabled={disabled}>
-                  No account
-                </DropdownMenuRadioItem>
+                {offerApiKey && (
+                  <DropdownMenuRadioItem value={API_KEY} disabled={disabled}>
+                    No account
+                  </DropdownMenuRadioItem>
+                )}
               </DropdownMenuRadioGroup>
             </DropdownMenuSubContent>
           </DropdownMenuSub>
@@ -187,13 +200,17 @@ export function ProviderAuthControls({
               {account.externalAccountId ? ` (${account.externalAccountId})` : ""}
             </SelectItem>
           ))}
-          <SelectItem value={API_KEY}>No account</SelectItem>
+          {offerApiKey && <SelectItem value={API_KEY}>No account</SelectItem>}
         </SelectContent>
       </Select>
       <p className="text-xs text-muted-foreground">
-        {accountsSelectable
-          ? "Provider-account mode overrides this provider's API key for the session."
-          : `${getHarnessLabel(harness!)} runs ${providerName} on its API key; connected accounts are not offered.`}
+        {personal
+          ? unattended
+            ? "Uses your own subscription. Unattended runs need an account you connected by signing in from a session first."
+            : "Uses your own subscription. Without a connected account, the session asks you to sign in."
+          : accountsSelectable
+            ? "Provider-account mode overrides this provider's API key for the session."
+            : `${getHarnessLabel(harness!)} runs ${providerName} on its API key; connected accounts are not offered.`}
       </p>
     </div>
   );

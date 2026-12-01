@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   MODEL_PROVIDER_ACCOUNT_ID_PATTERN,
+  PERSONAL_PROVIDER_IDS,
+  STATIC_CREDENTIAL_PROVIDER_IDS,
+  isPersonalProvider,
   SUBSCRIPTION_PROVIDER_DISPLAY_METADATA,
   SUBSCRIPTION_PROVIDER_IDS,
   connectModelProviderAccountRequestSchema,
@@ -25,12 +28,42 @@ const TRANSACTION_ID = "01".repeat(32);
 
 describe("subscription provider registry", () => {
   it("exposes stable provider IDs and display metadata", () => {
-    expect(SUBSCRIPTION_PROVIDER_IDS).toEqual(["openai", "xai", "anthropic"]);
+    expect(SUBSCRIPTION_PROVIDER_IDS).toEqual(["openai", "xai", "anthropic", "google"]);
     expect(SUBSCRIPTION_PROVIDER_DISPLAY_METADATA).toEqual({
       openai: { displayName: "OpenAI", subscriptionName: "ChatGPT" },
       xai: { displayName: "xAI", subscriptionName: "SuperGrok" },
       anthropic: { displayName: "Anthropic", subscriptionName: "Claude" },
+      google: { displayName: "Google", subscriptionName: "Google AI" },
     });
+  });
+
+  it("treats Google as a personal, harness-signed-in, static-credential provider", () => {
+    expect(PERSONAL_PROVIDER_IDS).toEqual(["google"]);
+    expect(isPersonalProvider("google")).toBe(true);
+    expect(isPersonalProvider("anthropic")).toBe(false);
+    expect(STATIC_CREDENTIAL_PROVIDER_IDS).toContain("google");
+    expect(
+      modelProviderAccountReconnectMethod({ provider: "google", externalAccountId: "a@b.test" })
+    ).toBe("harness_sign_in");
+    expect(
+      modelProviderSelectionsSchema.safeParse({
+        google: { mode: "provider_account", accountId: ACCOUNT_ID },
+      }).success
+    ).toBe(true);
+    expect(
+      sessionModelProviderAuthResponseSchema.parse({
+        providerAuth: [
+          { provider: "google", authMode: "harness_sign_in", selectionSource: "sign_in_required" },
+        ],
+      }).providerAuth[0].authMode
+    ).toBe("harness_sign_in");
+    expect(
+      connectModelProviderAccountRequestSchema.safeParse({
+        provider: "google",
+        displayName: "Google",
+        refreshToken: "token",
+      }).success
+    ).toBe(false);
   });
 
   it("validates generated account IDs without accepting generic strings", () => {

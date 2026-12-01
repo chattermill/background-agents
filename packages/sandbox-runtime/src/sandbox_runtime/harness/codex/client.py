@@ -35,7 +35,14 @@ class CodexTransportError(RuntimeError):
 
 
 class CodexRpcError(RuntimeError):
-    """The server explicitly rejected an RPC. The raw body is intentionally omitted."""
+    """The server explicitly rejected an RPC. The raw body is intentionally omitted.
+
+    ``code`` is the JSON-RPC error code when the server sent an integer one.
+    """
+
+    def __init__(self, message: str, *, code: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class CodexClient:
@@ -193,8 +200,13 @@ class CodexClient:
                     if future is None or future.done():
                         continue
                     if "error" in frame:
+                        error = frame["error"]
+                        code = error.get("code") if isinstance(error, dict) else None
                         future.set_exception(
-                            CodexRpcError("Codex rejected the requested operation")
+                            CodexRpcError(
+                                "Codex rejected the requested operation",
+                                code=code if type(code) is int else None,
+                            )
                         )
                     elif isinstance(frame.get("result"), dict):
                         future.set_result(frame["result"])

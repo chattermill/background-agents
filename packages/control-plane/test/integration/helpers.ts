@@ -73,7 +73,23 @@ export const TEST_SESSION_PROVIDER_AUTH: SessionModelProviderAuthInput[] = [
   { provider: "openai", authMode: "legacy_scoped_oauth", selectionSource: "legacy_fallback" },
   { provider: "xai", authMode: "legacy_scoped_oauth", selectionSource: "legacy_fallback" },
   { provider: "anthropic", authMode: "api_key", selectionSource: "api_key_fallback" },
+  { provider: "google", authMode: "harness_sign_in", selectionSource: "harness_fallback" },
 ];
+
+/**
+ * Complete a fixture's provider-auth snapshot with the Google row most tests
+ * do not care about: nothing bound, as on every harness but Antigravity.
+ */
+export function withGoogleProviderAuth(
+  providerAuth: SessionModelProviderAuthInput[]
+): SessionModelProviderAuthInput[] {
+  return providerAuth.some((auth) => auth.provider === "google")
+    ? providerAuth
+    : [
+        ...providerAuth,
+        { provider: "google", authMode: "harness_sign_in", selectionSource: "harness_fallback" },
+      ];
+}
 
 /** Seed a canonical Better Auth session; `as` signs in a distinct user with its own role. */
 async function testBrowserSessionCookie(
@@ -239,7 +255,7 @@ export async function initSession(overrides?: {
     environmentId: defaults.environmentId ?? null,
     status: "created",
     userId: defaults.canonicalUserId ?? defaults.userId,
-    providerAuth,
+    providerAuth: withGoogleProviderAuth(providerAuth),
     createdAt: now,
     updatedAt: now,
   });
@@ -353,7 +369,7 @@ export async function seedMessage(
 export async function initNamedSession(
   sessionName: string,
   overrides?: {
-    harness?: "opencode" | "claude" | "codex";
+    harness?: "opencode" | "claude" | "codex" | "antigravity";
     repoOwner?: string | null;
     repoName?: string | null;
     repoId?: number | null;
@@ -419,7 +435,7 @@ export async function initNamedSession(
     spawnDepth: defaults.spawnDepth ?? 0,
     githubReview,
     userId: defaults.canonicalUserId ?? defaults.userId,
-    providerAuth,
+    providerAuth: withGoogleProviderAuth(providerAuth),
     createdAt: now,
     updatedAt: now,
   });

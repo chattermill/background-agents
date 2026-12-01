@@ -26,16 +26,17 @@ This page shows you where models are turned on, how to pick a model and reasonin
 
 Settings › Models lists every model in the catalog, grouped by provider, under the heading **Enabled Models**. Toggle a model on or off, or use **Enable all** and **Disable all** on a group. Changes save automatically and apply to the model selector across the web app and the Slack bot. You cannot disable the last enabled model.
 
-| Group            | Enabled by default |
-| ---------------- | ------------------ |
-| Anthropic        | Yes                |
-| OpenAI           | Yes                |
-| OpenCode Zen     | No                 |
-| OpenCode Go      | No                 |
-| xAI / SuperGrok  | No                 |
-| Kimi Coding Plan | No                 |
-| Z.AI Coding Plan | No                 |
-| DeepSeek         | No                 |
+| Group                | Enabled by default |
+| -------------------- | ------------------ |
+| Anthropic            | Yes                |
+| OpenAI               | Yes                |
+| OpenCode Zen         | No                 |
+| OpenCode Go          | No                 |
+| xAI / SuperGrok      | No                 |
+| Kimi Coding Plan     | No                 |
+| Z.AI Coding Plan     | No                 |
+| DeepSeek             | No                 |
+| Google (Antigravity) | No                 |
 
 The deployment default model is Claude Sonnet 5.5 (`anthropic/claude-sonnet-5-5`). It is used when nothing else (a session, an integration setting, or an automation) picks a model.
 
@@ -226,6 +227,16 @@ Runs on OpenCode only. Opt-in group. Credential: `DEEPSEEK_API_KEY` as a global 
 | -------------------------- | ------------------- | ----------------- | -------------- |
 | `deepseek/deepseek-flash`  | DeepSeek V4.1 Flash | Not supported     | N/A            |
 | `deepseek/deepseek-v4-pro` | DeepSeek V4 Pro     | Not supported     | N/A            |
+
+### Google (Antigravity)
+
+Runs on the Antigravity harness only. Opt-in group. Credential: the session owner's own Google AI subscription, signed in from inside the first Antigravity session. There is no API-key mode. See [Agent harnesses](/models/agent-harnesses).
+
+| Model ID                   | Display name      | Reasoning efforts        | Default effort |
+| -------------------------- | ----------------- | ------------------------ | -------------- |
+| `google/gemini-4-neon`     | Gemini 4 Neon     | low, medium, high, xhigh | high           |
+| `google/gemini-4-carbon`   | Gemini 4 Carbon   | low, medium, high, xhigh | high           |
+| `google/gemini-4-hydrogen` | Gemini 4 Hydrogen | low, medium, high, xhigh | high           |
 
 ## The same model behind several gateways
 

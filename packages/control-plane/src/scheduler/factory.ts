@@ -129,9 +129,11 @@ export function createScheduler(
     resolveTarget: (automation, run) =>
       resolveAutomationSessionTarget(env, run, createRequestContext(automation, run), log),
     grants: new TeamRepositoryGrantStore(db),
-    resolveProviderAuth: (automationId, harness) =>
-      resolveAutomationProviderAuth(db, automationId, harness),
-    validateHarness: (input, modes) => validateHarnessExecution(db, input, modes),
+    resolveProviderAuth: (automationId, harness, ownerUserId) =>
+      resolveAutomationProviderAuth(db, automationId, harness, ownerUserId),
+    // Automation runs are unattended: nobody can complete an in-session sign-in.
+    validateHarness: (input, modes) =>
+      validateHarnessExecution(db, input, modes, { unattended: true }),
   });
   const attribution = new AutomationAttributionService({ users, scmProvider, db, env, log });
   const failures = new AutomationFailureService(store, log);

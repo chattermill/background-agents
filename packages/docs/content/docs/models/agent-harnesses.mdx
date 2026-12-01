@@ -1,6 +1,6 @@
 ---
-title: "Agent harnesses: OpenCode, Claude Agent, and Codex"
-description: Compare the three agent harnesses, choose one when you create a session, and learn how Claude Agent and Codex sessions authenticate and run.
+title: "Agent harnesses: OpenCode, Claude Agent, Codex, and Antigravity"
+description: Compare the four agent harnesses, choose one when you create a session, and learn how Claude Agent, Codex, and Antigravity sessions authenticate and run.
 audience: team-owner
 owner: platform
 status: published
@@ -17,13 +17,15 @@ relatedCode:
   - packages/web/src/components/provider-auth-controls.tsx
   - packages/control-plane/src/harness-admission.ts
   - packages/control-plane/src/sandbox/managed-provider-env.ts
+  - packages/control-plane/src/routes/provider-runtime-credentials.ts
+  - packages/control-plane/src/session/provider-account-resolution.ts
   - packages/sandbox-runtime/src/sandbox_runtime/harness/codex/__init__.py
   - packages/sandbox-runtime/src/sandbox_runtime/harness/codex/env.py
   - packages/sandbox-runtime/src/sandbox_runtime/harness/codex/events.py
   - packages/sandbox-runtime/src/sandbox_runtime/codex_stager.py
 ---
 
-This page explains what an agent harness is, how OpenCode, Claude Agent, and Codex differ, and what to expect from Claude Agent and Codex sessions.
+This page explains what an agent harness is, how OpenCode, Claude Agent, Codex, and Antigravity differ, and what to expect from Claude Agent, Codex, and Antigravity sessions.
 
 ## One harness per session
 
@@ -36,26 +38,27 @@ The agent harness is the coding agent that runs inside the sandbox. Every sessio
 - Sessions started by GitHub run on the harness chosen in Settings › Integrations › GitHub, globally or per repository (OpenCode by default). A model the chosen harness cannot run is refused with a reply on the PR and no session. Retry a mention with a compatible `!model`, update the default model, or change the integration harness.
 - OpenCode is the default harness.
 
-All three integrations preserve the selected harness rather than falling back to OpenCode. For GitHub and Linear, explicitly selecting a restricted harness such as Claude Agent or Codex requires a compatible default model at the same settings level (global or repository). Omitted repository harness and model fields inherit individually. Save validation checks each explicit level, not the merged global/repository pair; cross-level mismatches are refused at launch. See [GitHub settings](/integrations/github#repository-overrides) and [Linear settings](/integrations/linear).
+All three integrations preserve the selected harness rather than falling back to OpenCode. For GitHub and Linear, explicitly selecting a restricted harness such as Claude Agent, Codex, or Antigravity requires a compatible default model at the same settings level (global or repository). Omitted repository harness and model fields inherit individually. Save validation checks each explicit level, not the merged global/repository pair; cross-level mismatches are refused at launch. See [GitHub settings](/integrations/github#repository-overrides) and [Linear settings](/integrations/linear).
 
 Existing GitHub and Linear settings that select Claude Agent without a default model are not automatically migrated. They remain readable, and rejected saves leave them unchanged. Before saving any edits, including unrelated settings, an administrator must open **Settings > Integrations > GitHub** or **Linear** and choose a compatible Anthropic default model at every global or repository level that explicitly selects Claude Agent. A global model alone does not repair an explicit repository harness override. Alternatively, switch that level to OpenCode, or remove the repository harness override to inherit global settings.
 
-All three harnesses emit the same session events (tokens, tool calls, steps, warnings), so the session page, timeline, and diff work the same way on any of them.
+All four harnesses emit the same session events (tokens, tool calls, steps, warnings), so the session page, timeline, and diff work the same way on any of them.
 
 ## Comparison
 
-|                                | OpenCode                                                                                           | Claude Agent                                                                                                                                                                                                                                       | Codex                                                                                                 |
-| ------------------------------ | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Models                         | Every model in the catalog                                                                         | Anthropic models only                                                                                                                                                                                                                              | OpenAI models that support Codex (see [the OpenAI catalog](/models/choosing-a-model#openai))          |
-| Reasoning efforts              | The model's efforts from the catalog                                                               | The model's efforts from the catalog                                                                                                                                                                                                               | No **None**; some models add **Max**, and some have their own default                                 |
-| Anthropic authentication       | `ANTHROPIC_API_KEY` only                                                                           | `ANTHROPIC_API_KEY` or a connected Claude account                                                                                                                                                                                                  | Not applicable (cannot run those models)                                                              |
-| OpenAI authentication          | `OPENAI_API_KEY` or a connected ChatGPT account                                                    | Not applicable (cannot run those models)                                                                                                                                                                                                           | `OPENAI_API_KEY` or a connected ChatGPT account                                                       |
-| xAI authentication             | `XAI_API_KEY` or a connected SuperGrok account                                                     | Not applicable (cannot run those models)                                                                                                                                                                                                           | Not applicable (cannot run those models)                                                              |
-| Repository instruction files   | The repository's `.opencode/` directory (but not `.opencode/tool`) and `.openinspect/setup.sh`     | Reads the repository's `CLAUDE.md` natively; loads `.claude/` settings, hooks, and agents. In a multi-repository session, settings and hooks come from the primary repository only; the other repositories contribute skills, commands, and agents | Reads the repository's `AGENTS.md` natively; refuses a repository `.codex/config.toml`                |
-| Sub-agents                     | The `subagent` tool, always in the foreground; the timeline groups a sub-agent's activity under it | The `Agent` tool; returns only when the sub-agent has finished, grouped in the timeline the same way                                                                                                                                               | None (Codex's multi-agent feature is disabled); [child sessions](/sessions/child-sessions) still work |
-| Follow-up prompts              | Queue until the running turn completes                                                             | Queue until the running turn completes                                                                                                                                                                                                             | Queue until the running turn completes                                                                |
-| Resume after a sandbox restore | By session id                                                                                      | By session id                                                                                                                                                                                                                                      | By Codex thread id                                                                                    |
-| Personal MCP servers           | On runtime generation 80 or later                                                                  | On runtime generation 80 or later                                                                                                                                                                                                                  | Not loaded; each prompt records an `mcp` warning naming them                                          |
+|                                | OpenCode                                                                                           | Claude Agent                                                                                                                                                                                                                                       | Codex                                                                                                 | Antigravity                                                                                       |
+| ------------------------------ | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Models                         | Every model in the catalog                                                                         | Anthropic models only                                                                                                                                                                                                                              | OpenAI models that support Codex (see [the OpenAI catalog](/models/choosing-a-model#openai))          | Google (Antigravity) models only (see [the catalog](/models/choosing-a-model#google-antigravity)) |
+| Reasoning efforts              | The model's efforts from the catalog                                                               | The model's efforts from the catalog                                                                                                                                                                                                               | No **None**; some models add **Max**, and some have their own default                                 | The model's efforts from the catalog                                                              |
+| Anthropic authentication       | `ANTHROPIC_API_KEY` only                                                                           | `ANTHROPIC_API_KEY` or a connected Claude account                                                                                                                                                                                                  | Not applicable (cannot run those models)                                                              | Not applicable (cannot run those models)                                                          |
+| OpenAI authentication          | `OPENAI_API_KEY` or a connected ChatGPT account                                                    | Not applicable (cannot run those models)                                                                                                                                                                                                           | `OPENAI_API_KEY` or a connected ChatGPT account                                                       | Not applicable (cannot run those models)                                                          |
+| xAI authentication             | `XAI_API_KEY` or a connected SuperGrok account                                                     | Not applicable (cannot run those models)                                                                                                                                                                                                           | Not applicable (cannot run those models)                                                              | Not applicable (cannot run those models)                                                          |
+| Google authentication          | Not applicable (cannot run those models)                                                           | Not applicable (cannot run those models)                                                                                                                                                                                                           | Not applicable (cannot run those models)                                                              | The session owner's own Google AI subscription, signed in from a session                          |
+| Repository instruction files   | The repository's `.opencode/` directory (but not `.opencode/tool`) and `.openinspect/setup.sh`     | Reads the repository's `CLAUDE.md` natively; loads `.claude/` settings, hooks, and agents. In a multi-repository session, settings and hooks come from the primary repository only; the other repositories contribute skills, commands, and agents | Reads the repository's `AGENTS.md` natively; refuses a repository `.codex/config.toml`                | Determined by the Antigravity CLI                                                                 |
+| Sub-agents                     | The `subagent` tool, always in the foreground; the timeline groups a sub-agent's activity under it | The `Agent` tool; returns only when the sub-agent has finished, grouped in the timeline the same way                                                                                                                                               | None (Codex's multi-agent feature is disabled); [child sessions](/sessions/child-sessions) still work | Determined by the Antigravity CLI; [child sessions](/sessions/child-sessions) still work          |
+| Follow-up prompts              | Queue until the running turn completes                                                             | Queue until the running turn completes                                                                                                                                                                                                             | Queue until the running turn completes                                                                | Queue until the running turn completes                                                            |
+| Resume after a sandbox restore | By session id                                                                                      | By session id                                                                                                                                                                                                                                      | By Codex thread id                                                                                    | By session id                                                                                     |
+| Personal MCP servers           | On runtime generation 80 or later                                                                  | On runtime generation 80 or later                                                                                                                                                                                                                  | Not loaded; each prompt records an `mcp` warning naming them                                          | Not loaded; MCP servers bind once when the agent session starts                                   |
 
 <Callout type="info" title="Installation default Anthropic account">
   A default Claude account set under Settings › Accounts (provider accounts) takes effect only on
@@ -67,7 +70,7 @@ All three harnesses emit the same session events (tokens, tool calls, steps, war
 ## Choose a harness in the composer
 
 1. Open the model control in the new-session composer. It reads `<harness>: <model> <effort>`.
-2. Choose **Agent**, then **OpenCode**, **Claude Agent**, or **Codex**. Your last choice is remembered for the next new session.
+2. Choose **Agent**, then **OpenCode**, **Claude Agent**, **Codex**, or **Antigravity**. Your last choice is remembered for the next new session.
 3. Choose **Model**. The list is filtered to enabled models the chosen harness can run. If none of the enabled models can run on the harness, the composer says so, for example `No enabled models can run on Codex.`, and blocks submission until you enable one or switch harness.
 4. Choose **Effort** if the model supports it, then send your prompt. The efforts listed are the ones the model offers on the chosen harness.
 
@@ -166,6 +169,36 @@ Codex never swaps a selection it cannot honor for a default. A model it cannot r
 
 Codex prices each model request from the model price list cached in the sandbox image. Under a ChatGPT subscription the figure is informational, but a session spend limit still applies to it as configured. A model missing from the price list is recorded at $0 with a timeline warning. See [Spend limits](/sessions/spend-limits).
 
+## Antigravity sessions
+
+Antigravity runs Google models through Google's Antigravity CLI inside the sandbox, which the runtime drives over the Agent Client Protocol (ACP). Like Codex, it uses [strict selection](#strict-selection): a model it cannot run, a reasoning effort the model does not offer, or a disabled model is refused rather than replaced. Google models in turn run only on Antigravity.
+
+### Subscription only, one person per account
+
+- Antigravity runs only on the session owner's own Google AI subscription (Free, Pro, or Ultra). There is no API-key mode and no shared or installation-wide Google account.
+- A Google account belongs to the user who signed in with it. Only that user sees it under Settings › Accounts, and only that user's sessions, automations, and integration launches can use it. Administrators cannot see, use, or change another user's Google account.
+- Only the session owner can send prompts to an Antigravity session, because every turn runs on the owner's subscription. A prompt from anyone else, including a collaborator, is refused with `Antigravity sessions run on the owner's Google AI subscription, so only the session owner can send prompts.` Child sessions of an Antigravity session therefore always run as the owner.
+- The stored credential is used only by the Antigravity CLI. OpenInspect keeps it encrypted and hands it to the owner's later sandboxes; it does not call Google with it.
+
+### Signing in
+
+There is no Connect button for Google. The first time you start an Antigravity session without a connected Google account:
+
+1. The session starts as usual. The agent replies with a Google sign-in link.
+2. Open the link, sign in with the Google account whose subscription you want to use, and copy the code Google shows.
+3. Send the code as your next message in the session.
+
+The sandbox then saves the credential as your Google account, makes it your default Google account if you have none, and continues the session on it. Later Antigravity sessions use your default account without asking. If the account is removed, disabled, or needs reconnecting, your next Antigravity session asks you to sign in again, which updates the same account when you sign in with the same Google address.
+
+Manage your Google accounts under Settings › Accounts: you can set your default and remove an account. Removing an account does not revoke it at Google.
+
+### Limitations
+
+- [Personal MCP servers](/configure/mcp-servers#personal-connections) are not loaded, because MCP servers bind once when the agent session starts. Session MCP servers configured under Settings › MCP Servers are passed through. OpenInspect's own tools reach the agent from an MCP server named `oi`, so the model sees them as `mcp_oi_<tool>`, for example `mcp_oi_memory_read`.
+- Unattended runs (automations, and sessions started by Slack, GitHub, Linear, or a personal access token) cannot complete a sign-in. They are refused with `Connect a Google AI subscription by starting an Antigravity session first.` until the owner has signed in from an interactive session.
+- An account is one person's subscription. Do not share sign-in codes or ask another user to sign in for you.
+- Collaborators can watch an Antigravity session but cannot prompt it.
+
 ## OpenCode 2
 
 The OpenCode harness runs OpenCode 2. Models, integrations, the composer, and ChatGPT and SuperGrok subscriptions work as before.
@@ -208,6 +241,12 @@ The timeline shows tools under their earlier names, for example `shell` as Bash 
     variable. Then send the prompt
     again. `Codex could not obtain a credential right now; retry shortly` is a transient token fetch
     failure; retry without changing settings.
+
+</Accordion>
+  <Accordion title='An automation or bot session on Antigravity is refused with "Connect a Google AI subscription"'>
+    The automation owner, or the user the integration launches for, has no connected Google
+    account. Start an Antigravity session from the web app, complete the sign-in, and run the
+    automation or send the request again.
 
 </Accordion>
 </Accordions>

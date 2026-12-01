@@ -51,6 +51,11 @@ describe("D1 SessionIndexStore", () => {
         selectionSource: "api_key_fallback",
       },
       {
+        provider: "google" as const,
+        authMode: "harness_sign_in" as const,
+        selectionSource: "harness_fallback",
+      },
+      {
         provider: "openai" as const,
         authMode: "api_key" as const,
         selectionSource: "fallback_api_key",
@@ -95,6 +100,15 @@ describe("D1 SessionIndexStore", () => {
       },
       {
         session_id: "session-provider-auth",
+        provider: "google",
+        auth_mode: "harness_sign_in",
+        provider_account_id: null,
+        selection_source: "harness_fallback",
+        inherited_from_session_id: null,
+        created_at: now,
+      },
+      {
+        session_id: "session-provider-auth",
         provider: "openai",
         auth_mode: "api_key",
         provider_account_id: null,
@@ -116,11 +130,11 @@ describe("D1 SessionIndexStore", () => {
       providerAuth
     );
     await expect(store.getProviderAuthForProvider("session-provider-auth", "xai")).resolves.toEqual(
-      providerAuth[2]
+      providerAuth[3]
     );
     await expect(
       store.getProviderAuthForProvider("session-provider-auth", "openai")
-    ).resolves.toEqual(providerAuth[1]);
+    ).resolves.toEqual(providerAuth[2]);
     await expect(
       store.getProviderAuthForProvider("session-provider-auth", "anthropic")
     ).resolves.toEqual(providerAuth[0]);

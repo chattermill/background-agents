@@ -1,5 +1,9 @@
 import { HarnessAdmissionError, resolveChildHarnessSelection } from "../harness-admission";
-import { checkHarnessCompatibility } from "@open-inspect/shared/harnesses";
+import {
+  OWNER_SUBSCRIPTION_PROMPT_MESSAGE,
+  checkHarnessCompatibility,
+  harnessRunsOnOwnerSubscription,
+} from "@open-inspect/shared/harnesses";
 import { parseBody } from "./body";
 import { Hono } from "hono";
 import { admit } from "../routing/admit";
@@ -19,6 +23,8 @@ import {
 import { generateId } from "../auth/crypto";
 import { getEffectiveEnabledModels } from "../db/model-preferences";
 import { SessionIndexStore } from "../db/session-index";
+import { ModelProviderAccountStore } from "../db/model-provider-accounts";
+import { inheritProviderAuthForOwner } from "../session/provider-account-resolution";
 import { SessionMemorySelectionStore } from "../db/session-memory-selections";
 import { TeamMembershipStore } from "../db/team-memberships";
 import { createLogger } from "../logger";
@@ -232,6 +238,14 @@ export async function handleSpawnChild(
     return error(`Model "${body.model}" is not enabled`, 400);
   }
   const harness = spawnContext.harness;
+  // Only the owner prompts a session on their personal subscription, so only the
+  // owner's prompt can spawn from it, and the child runs as that same owner.
+  if (
+    harnessRunsOnOwnerSubscription(harness) &&
+    (!childOwnerUserId || childOwnerUserId !== parentSession?.userId)
+  ) {
+    return error(OWNER_SUBSCRIPTION_PROMPT_MESSAGE, 403);
+  }
   let selection;
   try {
     selection = await resolveChildHarnessSelection(ctx.db, spawnContext, body, enabledModels);
@@ -243,7 +257,11 @@ export async function handleSpawnChild(
 
   let providerAuth;
   try {
-    providerAuth = await sessionStore.getCompleteProviderAuth(parentId);
+    providerAuth = await inheritProviderAuthForOwner(
+      await sessionStore.getCompleteProviderAuth(parentId),
+      childOwnerUserId,
+      new ModelProviderAccountStore(ctx.db)
+    );
   } catch (cause) {
     logger.error("Failed to load parent provider auth", {
       event: "session.spawn_child_provider_auth_failed",

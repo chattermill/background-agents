@@ -13,6 +13,8 @@ import {
   startProviderAuthorizationCodeRequestSchema,
   startProviderDeviceAuthorizationRequestSchema,
   subscriptionProviderIdSchema,
+  isPersonalProvider,
+  type ModelProviderAccount,
   type SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
 import { Hono } from "hono";
@@ -33,6 +35,10 @@ import {
   ProviderDefaultStore,
 } from "../db/provider-account-defaults";
 import { SessionIndexStore } from "../db/session-index";
+import {
+  ProviderUserDefaultConstraintError,
+  ProviderUserDefaultStore,
+} from "../db/provider-account-user-defaults";
 import { listLegacyProviderCredentials } from "../model-provider-accounts/legacy-provider-credentials";
 import {
   ModelProviderAccountService,
@@ -216,6 +222,12 @@ const ACCOUNTS_READ = admit({
   cacheControl: PRIVATE_NO_STORE,
   authorization: requirePermission("provider_accounts.read"),
 });
+/** The caller's own personal-provider accounts: members hold this, tokens never do. */
+const OWN_ACCOUNTS_MANAGE = admit({
+  ...SCM_AGNOSTIC_HUMAN_USER_ROUTE,
+  cacheControl: PRIVATE_NO_STORE,
+  authorization: requirePermission("provider_accounts.manage_own"),
+});
 const ACCOUNTS_MANAGE = admit({
   ...SCM_AGNOSTIC_HUMAN_USER_ROUTE,
   cacheControl: PRIVATE_NO_STORE,
@@ -223,6 +235,19 @@ const ACCOUNTS_MANAGE = admit({
 });
 
 export const modelProviderAccountRoutes = new Hono<ControlPlaneHonoEnv>();
+
+/**
+ * Personal-provider accounts (Google) are visible only to the user who
+ * connected them; to everyone else, administrators included, they do not
+ * exist, so no installation-account route reads or changes them.
+ */
+function visibleTo(userId: string, account: ModelProviderAccount): boolean {
+  return !isPersonalProvider(account.provider) || account.createdBy === userId;
+}
+
+const personalDefaultRequestSchema = z.strictObject({
+  providerAccountId: z.string().regex(MODEL_PROVIDER_ACCOUNT_ID_PATTERN),
+});
 
 modelProviderAccountRoutes.get("/model-provider-accounts/legacy-credentials", ACCOUNTS_READ, (c) =>
   dispatch(c, async (_request, _env, _params, ctx) =>
@@ -233,7 +258,9 @@ modelProviderAccountRoutes.get("/model-provider-accounts", ACCOUNTS_READ, (c) =>
   dispatch(c, async (request, env, _params, ctx) => {
     const query = parseQuery(request, accountListQuerySchema);
     if (query instanceof Response) return query;
-    const listed = await service(env, ctx).list(query.provider, query.archived);
+    const listed = (await service(env, ctx).list(query.provider, query.archived)).filter(
+      (account) => visibleTo(ctx.principal.userId, account)
+    );
     return json({
       accounts: query.status ? listed.filter((account) => account.status === query.status) : listed,
     });
@@ -392,7 +419,12 @@ modelProviderAccountRoutes.get("/model-provider-accounts/:id", ACCOUNTS_READ, (c
     const id = accountId(params.id);
     if (id instanceof Response) return id;
     const accounts = service(env, ctx);
-    return accountOperation(ctx, async () => json({ account: await accounts.get(id) }));
+    return accountOperation(ctx, async () => {
+      const account = await accounts.get(id);
+      if (!visibleTo(ctx.principal.userId, account))
+        return error("Provider account not found", 404);
+      return json({ account });
+    });
   })
 );
 modelProviderAccountRoutes.patch("/model-provider-accounts/:id", ACCOUNTS_MANAGE, (c) =>
@@ -402,9 +434,11 @@ modelProviderAccountRoutes.patch("/model-provider-accounts/:id", ACCOUNTS_MANAGE
     const body = await parseBody(request, renameSchema, "Invalid provider account name");
     if (body instanceof Response) return body;
     const accounts = service(env, ctx);
-    return accountOperation(ctx, async () =>
-      json({ account: await accounts.rename(id, body.displayName, ctx.principal.userId) })
-    );
+    return accountOperation(ctx, async () => {
+      if (!visibleTo(ctx.principal.userId, await accounts.get(id)))
+        return error("Provider account not found", 404);
+      return json({ account: await accounts.rename(id, body.displayName, ctx.principal.userId) });
+    });
   })
 );
 for (const action of ["verify", "disable", "enable"] as const) {
@@ -414,6 +448,8 @@ for (const action of ["verify", "disable", "enable"] as const) {
       if (id instanceof Response) return id;
       const accounts = service(env, ctx);
       return accountOperation(ctx, async () => {
+        if (!visibleTo(ctx.principal.userId, await accounts.get(id)))
+          return error("Provider account not found", 404);
         const account =
           action === "verify"
             ? await accounts.verify(id, ctx.principal.userId)
@@ -438,9 +474,11 @@ modelProviderAccountRoutes.post("/model-provider-accounts/:id/reconnect", ACCOUN
     );
     if (body instanceof Response) return body;
     const accounts = service(env, ctx);
-    return accountOperation(ctx, async () =>
-      json({ account: await accounts.reconnect(id, body, ctx.principal.userId) })
-    );
+    return accountOperation(ctx, async () => {
+      if (!visibleTo(ctx.principal.userId, await accounts.get(id)))
+        return error("Provider account not found", 404);
+      return json({ account: await accounts.reconnect(id, body, ctx.principal.userId) });
+    });
   })
 );
 modelProviderAccountRoutes.delete("/model-provider-accounts/:id", ACCOUNTS_MANAGE, (c) =>
@@ -449,6 +487,8 @@ modelProviderAccountRoutes.delete("/model-provider-accounts/:id", ACCOUNTS_MANAG
     if (id instanceof Response) return id;
     const accounts = service(env, ctx);
     return accountOperation(ctx, async () => {
+      if (!visibleTo(ctx.principal.userId, await accounts.get(id)))
+        return error("Provider account not found", 404);
       await accounts.archive(id, ctx.principal.userId);
       return new Response(null, { status: 204 });
     });
@@ -469,6 +509,12 @@ modelProviderAccountRoutes.put("/model-provider-account-defaults/:provider", ACC
       "Invalid provider default"
     );
     if (body instanceof Response) return body;
+    if (isPersonalProvider(parsedProvider)) {
+      return error(
+        `${parsedProvider} accounts are personal and cannot be an installation default; each user sets their own`,
+        400
+      );
+    }
     const defaults = new ProviderDefaultStore(ctx.db);
     try {
       await new ProviderAccountSelectionPolicy(
@@ -509,6 +555,70 @@ modelProviderAccountRoutes.delete(
       await new ProviderDefaultStore(ctx.db).remove(parsedProvider);
       return new Response(null, { status: 204 });
     })
+);
+
+// --- The caller's own personal-provider accounts (Google) -------------------
+//
+// Members cannot manage installation accounts, but each user manages their own
+// personal accounts: their default, and removing one they connected.
+
+modelProviderAccountRoutes.get("/me/model-provider-account-defaults", ACCOUNTS_READ, (c) =>
+  dispatch(c, async (_request, _env, _params, ctx) =>
+    json({ defaults: await new ProviderUserDefaultStore(ctx.db).list(ctx.principal.userId) })
+  )
+);
+modelProviderAccountRoutes.put(
+  "/me/model-provider-account-defaults/:provider",
+  OWN_ACCOUNTS_MANAGE,
+  (c) =>
+    dispatch(c, async (request, _env, params, ctx) => {
+      const parsedProvider = provider(params.provider);
+      if (parsedProvider instanceof Response) return parsedProvider;
+      if (!isPersonalProvider(parsedProvider))
+        return error(`${parsedProvider} uses the installation default`, 400);
+      const body = await parseBody(request, personalDefaultRequestSchema, "Invalid default");
+      if (body instanceof Response) return body;
+      const defaults = new ProviderUserDefaultStore(ctx.db);
+      try {
+        await defaults.set(ctx.principal.userId, parsedProvider, body.providerAccountId);
+      } catch (cause) {
+        if (cause instanceof ProviderUserDefaultConstraintError) return error(cause.message, 409);
+        throw cause;
+      }
+      const updated = await defaults.list(ctx.principal.userId);
+      return json({ default: updated.find((entry) => entry.provider === parsedProvider) });
+    })
+);
+modelProviderAccountRoutes.delete(
+  "/me/model-provider-account-defaults/:provider",
+  OWN_ACCOUNTS_MANAGE,
+  (c) =>
+    dispatch(c, async (_request, _env, params, ctx) => {
+      const parsedProvider = provider(params.provider);
+      if (parsedProvider instanceof Response) return parsedProvider;
+      await new ProviderUserDefaultStore(ctx.db).remove(ctx.principal.userId, parsedProvider);
+      return new Response(null, { status: 204 });
+    })
+);
+modelProviderAccountRoutes.delete("/me/model-provider-accounts/:id", OWN_ACCOUNTS_MANAGE, (c) =>
+  dispatch(c, async (_request, env, params, ctx) => {
+    const id = accountId(params.id);
+    if (id instanceof Response) return id;
+    const account = await new ModelProviderAccountStore(ctx.db).getById(id);
+    if (
+      !account ||
+      account.archivedAt !== null ||
+      !isPersonalProvider(account.provider) ||
+      account.createdBy !== ctx.principal.userId
+    ) {
+      return error("Provider account not found", 404);
+    }
+    return accountOperation(ctx, async () => {
+      await service(env, ctx).archive(id, ctx.principal.userId);
+      await new ProviderUserDefaultStore(ctx.db).removeForAccount(id);
+      return new Response(null, { status: 204 });
+    });
+  })
 );
 
 async function handleLegacyProviderAccess(
@@ -651,6 +761,9 @@ async function handleProviderAccessWork(
   }
   if (binding.authMode === "api_key") {
     return error("Session uses API-key mode for this provider", 409);
+  }
+  if (binding.authMode === "harness_sign_in") {
+    return error("Session has no connected account for this provider", 409);
   }
   if (
     modelProviderAccountAdapterRegistry.runtimeCredentialKind(parsedProvider) !==

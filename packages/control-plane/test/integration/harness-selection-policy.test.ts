@@ -88,16 +88,22 @@ describe("harness policy with real D1 and Durable Object storage", () => {
 
   it("accepts native API-key routing when no connected-account default exists", async () => {
     await expect(
-      validateHarnessAutomationAuth(env.DB, "codex", "openai/gpt-5.6-sol", {})
+      validateHarnessAutomationAuth(env.DB, "codex", "openai/gpt-5.6-sol", {}, null)
     ).resolves.toBeUndefined();
     await expect(
-      validateHarnessAutomationAuth(env.DB, "codex", "openai/gpt-5.6-sol", {
-        openai: { mode: "api_key" },
-        anthropic: { mode: "provider_account", accountId: "unreachable-stale-account" },
-      })
+      validateHarnessAutomationAuth(
+        env.DB,
+        "codex",
+        "openai/gpt-5.6-sol",
+        {
+          openai: { mode: "api_key" },
+          anthropic: { mode: "provider_account", accountId: "unreachable-stale-account" },
+        },
+        null
+      )
     ).resolves.toBeUndefined();
     await expect(
-      validateHarnessAutomationAuth(env.DB, "opencode", DEFAULT_MODEL, {})
+      validateHarnessAutomationAuth(env.DB, "opencode", DEFAULT_MODEL, {}, null)
     ).resolves.toBeUndefined();
   });
 
