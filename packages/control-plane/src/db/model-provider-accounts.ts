@@ -26,6 +26,7 @@ interface AccountRow {
   updated_at: number;
   archived_at: number | null;
   lifecycle_version: number;
+  pending_confirmation_session_id?: string | null;
 }
 
 export interface CreateModelProviderAccount {
@@ -36,6 +37,8 @@ export interface CreateModelProviderAccount {
   status?: ModelProviderAccountStatus;
   actorId?: string | null;
   lastVerifiedAt?: number | null;
+  /** The session a sandbox sign-in came from; the account waits for its owner. */
+  pendingConfirmationSessionId?: string | null;
   now?: number;
 }
 
@@ -59,6 +62,7 @@ function toAccount(row: AccountRow): ModelProviderAccount {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     archivedAt: row.archived_at,
+    ...(row.pending_confirmation_session_id ? { pendingConfirmation: true } : {}),
   };
 }
 
@@ -81,8 +85,8 @@ export class ModelProviderAccountStore {
         `INSERT INTO model_provider_accounts (
            id, provider, display_name, external_account_id,
            status, created_by, updated_by, last_verified_at,
-           created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           created_at, updated_at, pending_confirmation_session_id
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         input.id,
@@ -94,8 +98,40 @@ export class ModelProviderAccountStore {
         input.actorId ?? null,
         input.lastVerifiedAt ?? null,
         now,
-        now
+        now,
+        input.pendingConfirmationSessionId ?? null
       );
+  }
+
+  /** The session an unconfirmed sandbox sign-in came from, or null once confirmed. */
+  async getPendingConfirmationSessionId(id: string): Promise<string | null> {
+    const row = await this.db
+      .prepare(
+        `SELECT pending_confirmation_session_id FROM model_provider_accounts
+         WHERE id = ? AND archived_at IS NULL`
+      )
+      .bind(id)
+      .first<{ pending_confirmation_session_id: string | null }>();
+    return row?.pending_confirmation_session_id ?? null;
+  }
+
+  /**
+   * The owner confirms an account a session sign-in saved: it becomes active
+   * and is no longer tied to that session. Only the account's creator can
+   * confirm it, and only while it is still waiting.
+   */
+  async confirmPending(id: string, ownerUserId: string, now = Date.now()): Promise<boolean> {
+    const result = await this.db
+      .prepare(
+        `UPDATE model_provider_accounts
+         SET status = 'active', pending_confirmation_session_id = NULL, updated_by = ?,
+             updated_at = ?, lifecycle_version = lifecycle_version + 1
+         WHERE id = ? AND created_by = ? AND archived_at IS NULL
+           AND status = 'disabled' AND pending_confirmation_session_id IS NOT NULL`
+      )
+      .bind(ownerUserId, now, id, ownerUserId)
+      .run();
+    return result.meta.changes > 0;
   }
 
   async getById(id: string): Promise<ModelProviderAccount | null> {
@@ -163,7 +199,9 @@ export class ModelProviderAccountStore {
       .prepare(
         `UPDATE model_provider_accounts
          SET external_account_id = ?, status = ?, updated_by = ?, last_verified_at = ?,
-             updated_at = ?, lifecycle_version = lifecycle_version + 1
+             updated_at = ?, lifecycle_version = lifecycle_version + 1,
+             pending_confirmation_session_id = CASE WHEN ? = 'active' THEN NULL
+               ELSE pending_confirmation_session_id END
          WHERE id = ? AND archived_at IS NULL AND EXISTS (
            SELECT 1 FROM model_provider_account_credentials
            WHERE provider_account_id = model_provider_accounts.id
@@ -177,6 +215,7 @@ export class ModelProviderAccountStore {
         input.actorId,
         input.lastVerifiedAt,
         input.now,
+        input.status,
         id,
         input.credentialVersion,
         input.encryptedPayload,
@@ -230,10 +269,12 @@ export class ModelProviderAccountStore {
       .prepare(
         `UPDATE model_provider_accounts
          SET status = ?, updated_by = ?, updated_at = ?,
+             pending_confirmation_session_id = CASE WHEN ? = 'active' THEN NULL
+               ELSE pending_confirmation_session_id END,
              lifecycle_version = lifecycle_version + 1
          WHERE id = ? AND archived_at IS NULL`
       )
-      .bind(status, actorId, now, id)
+      .bind(status, actorId, now, status, id)
       .run();
     return result.meta.changes > 0;
   }

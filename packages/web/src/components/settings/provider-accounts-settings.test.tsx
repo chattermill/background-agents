@@ -12,6 +12,7 @@ import type {
 } from "@open-inspect/shared/types/provider-accounts";
 import {
   HARNESS_SIGN_IN_INSTRUCTIONS,
+  PENDING_CONFIRMATION_HINT,
   ProviderAccountsSettings,
 } from "./provider-accounts-settings";
 import { CHATGPT_DEVICE_AUTHORIZATION_SETTINGS_URL } from "./provider-device-authorization-dialog";
@@ -23,6 +24,7 @@ afterEach(cleanup);
 const refresh = vi.fn();
 const runAction = vi.fn();
 const archiveAccount = vi.fn();
+const confirmAccount = vi.fn();
 const setDefault = vi.fn();
 const startAuthorization = vi.fn();
 const pollAuthorization = vi.fn();
@@ -94,6 +96,7 @@ vi.mock("@/hooks/use-provider-accounts", () => ({
   useLegacyProviderCredentials: () => legacyCredentialsResult,
   runProviderAccountAction: (...args: unknown[]) => runAction(...args),
   archiveProviderAccount: (...args: unknown[]) => archiveAccount(...args),
+  confirmPersonalProviderAccount: (...args: unknown[]) => confirmAccount(...args),
   connectProviderAccount: (...args: unknown[]) => connectAccount(...args),
   reconnectProviderAccount: (...args: unknown[]) => reconnectAccount(...args),
   renameProviderAccount: vi.fn(),
@@ -768,6 +771,7 @@ describe("ProviderAccountsSettings personal Google accounts", () => {
     refresh.mockResolvedValue(undefined);
     setDefault.mockResolvedValue(undefined);
     archiveAccount.mockResolvedValue(undefined);
+    confirmAccount.mockResolvedValue(undefined);
     providers.push(google);
     accountsResult = [googleAccount, secondGoogleAccount];
     defaultsResult = [
@@ -814,5 +818,22 @@ describe("ProviderAccountsSettings personal Google accounts", () => {
     expect(within(dialog).getByText("Remove this account?")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(archiveAccount).toHaveBeenCalledWith(googleAccount.id, "google"));
+  });
+
+  it("asks the owner to confirm an account a session sign-in saved", async () => {
+    accountsResult = [
+      googleAccount,
+      { ...secondGoogleAccount, status: "disabled", pendingConfirmation: true },
+    ];
+    render(<ProviderAccountsSettings />);
+    const card = screen.getByRole("region", { name: "Google AI accounts" });
+    expect(card).toHaveTextContent("Needs confirmation");
+    expect(card).toHaveTextContent(PENDING_CONFIRMATION_HINT);
+    // Not usable yet, so it cannot be made the default.
+    expect(screen.queryByRole("button", { name: "Make default" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(confirmAccount).toHaveBeenCalledWith(secondGoogleAccount.id));
+    expect(toast.success).toHaveBeenCalledWith("Account confirmed");
   });
 });

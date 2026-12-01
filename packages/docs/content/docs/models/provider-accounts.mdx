@@ -101,11 +101,13 @@ A Google account is one person's Google AI subscription (Free, Pro, or Ultra), u
 | ---------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | How it is connected    | **Add account** in Settings › Accounts             | Signing in from your first Antigravity session; there is no **Add account** option                                 |
 | Who can see and use it | Every admitted user                                | Only the user who signed in                                                                                        |
-| Default                | One installation default per provider              | Each user's own default; the first sign-in sets it                                                                 |
+| Default                | One installation default per provider              | Each user's own default; confirming your first account sets it                                                     |
 | Permission to manage   | `provider_accounts.manage`                         | `provider_accounts.manage_own` (Members and above; never granted to personal access tokens), for your own accounts |
 | Automated sessions     | Follow the provider's **Automated authentication** | Use the owner's default; refused when the owner has none                                                           |
 
 The Google card in Settings › Accounts lists your own Google accounts, with **Make default** and **Remove**. In place of a connect button it reads: "Sign in from an Antigravity session: start a session on the Antigravity harness and follow the sign-in link."
+
+- An account saved from a session is marked **Needs confirmation** until you click **Confirm**. Until then only the session that signed in can use it. Confirm it only if you signed in yourself, and remove it otherwise: the sandbox can send anything, but only your browser can confirm.
 
 - A session can only add an account, never replace or reactivate one. If a saved sign-in stops working, remove the account here, then sign in again from a new Antigravity session. While an account with the same Google address is connected, a new sign-in is refused.
 - A sign-in with a different Google address adds a second account and leaves your default unchanged.

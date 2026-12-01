@@ -50,11 +50,11 @@ describe("route policy table", () => {
   });
 
   it("publishes the complete canonical route catalog", () => {
-    expect(routes).toHaveLength(275);
+    expect(routes).toHaveLength(276);
 
     const paths = routes.map((route) => route.path);
-    expect(new Set(paths).size).toBe(210);
-    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(275);
+    expect(new Set(paths).size).toBe(211);
+    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(276);
     expect(routeFor("POST", "/sessions/session-1/sandbox-bootstrap")).toMatchObject({
       authentication: { kind: "handler-authenticated" },
       supportedScmProviders: "all",
@@ -628,6 +628,7 @@ describe("route policy table", () => {
     ["PUT", "/me/model-provider-account-defaults/google", "user"],
     ["DELETE", "/me/model-provider-account-defaults/google", "user"],
     ["DELETE", `/me/model-provider-accounts/${"0".repeat(32)}`, "user"],
+    ["POST", `/me/model-provider-accounts/${"0".repeat(32)}/confirm`, "user"],
   ])("owns the auth policy for %s %s", (method, path, expectedKind) => {
     expect(routeFor(method, path)?.authentication.kind).toBe(expectedKind);
   });

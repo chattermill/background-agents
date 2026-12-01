@@ -187,17 +187,20 @@ There is no Connect button for Google. The first time you start an Antigravity s
 1. The session starts as usual. The agent replies with a Google sign-in link.
 2. Open the link, sign in with the Google account whose subscription you want to use, and copy the code Google shows.
 3. Send the code as your next message in the session.
+4. Confirm the account under Settings › Accounts. The Google card marks it **Needs confirmation** and shows a **Confirm** button.
 
-The sandbox then saves the credential as your Google account, makes it your default Google account if you have none, and continues the session on it. Later Antigravity sessions use your default account without asking.
+The session continues on the account as soon as you send the code, and the agent reminds you to confirm it. Until you confirm, only that session can use the account, and unattended runs can't use it at all. Confirming it makes it your default Google account if you have none, and later Antigravity sessions use your default account without asking.
 
-A session can only add a Google account, never change one you already have, so code running in a sandbox cannot swap another credential into your later sessions. If a saved sign-in stops working (the account is disabled or needs reconnecting), remove the account under Settings › Accounts, then start a new Antigravity session and sign in again. Signing in from a session while an account with the same Google address is still connected is refused with `You already have a Google AI account connected as <address>. Remove it under Settings > Accounts, then sign in again.` Signing in with a different Google address adds a second account; your default stays as it is.
+The confirmation step exists because anything the sandbox can send, code running in the sandbox can send too. Without it, a prompt-injected agent or a malicious repository could save a Google login of its own as your account. Only your browser can confirm an account. If you see an account you didn't sign in to, remove it instead of confirming it. The address shown is the one the sandbox reported, so confirm only right after signing in yourself.
+
+A session can only add a Google account, never change one you already have, so code running in a sandbox cannot swap another credential into your later sessions. If a saved sign-in stops working (the account is disabled or needs reconnecting), remove the account under Settings › Accounts, then start a new Antigravity session and sign in again. Signing in from a session while an account with the same Google address is still connected is refused with `You already have a Google AI account connected as <address>. Remove it under Settings > Accounts, then sign in again.` If that account is still waiting for confirmation, the message asks you to confirm or remove it instead. Signing in with a different Google address adds a second account; your default stays as it is.
 
 Manage your Google accounts under Settings › Accounts: you can set your default and remove an account. Removing an account does not revoke it at Google.
 
 ### Limitations
 
 - [Personal MCP servers](/configure/mcp-servers#personal-connections) are not loaded, because MCP servers bind once when the agent session starts. Session MCP servers configured under Settings › MCP Servers are passed through. OpenInspect's own tools reach the agent from an MCP server named `oi`, so the model sees them as `mcp_oi_<tool>`, for example `mcp_oi_memory_read`.
-- Unattended runs (automations, and sessions started by Slack, GitHub, Linear, or a personal access token) cannot complete a sign-in. They are refused with `Connect a Google AI subscription by starting an Antigravity session first.` until the owner has signed in from an interactive session.
+- Unattended runs (automations, and sessions started by Slack, GitHub, Linear, or a personal access token) cannot complete a sign-in. They are refused with `Connect a Google AI subscription by starting an Antigravity session first.` until the owner has signed in from an interactive session and confirmed the account.
 - An account is one person's subscription. Do not share sign-in codes or ask another user to sign in for you.
 - Collaborators can watch an Antigravity session but cannot prompt it.
 
@@ -247,8 +250,8 @@ The timeline shows tools under their earlier names, for example `shell` as Bash 
 </Accordion>
   <Accordion title='An automation or bot session on Antigravity is refused with "Connect a Google AI subscription"'>
     The automation owner, or the user the integration launches for, has no connected Google
-    account. Start an Antigravity session from the web app, complete the sign-in, and run the
-    automation or send the request again.
+    account. Start an Antigravity session from the web app, complete the sign-in, confirm the
+    account under Settings › Accounts, and run the automation or send the request again.
 
 </Accordion>
 </Accordions>

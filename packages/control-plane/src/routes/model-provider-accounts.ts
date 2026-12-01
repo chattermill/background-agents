@@ -600,6 +600,35 @@ modelProviderAccountRoutes.delete(
       return new Response(null, { status: 204 });
     })
 );
+// An account a session sign-in saved waits for this: the owner, acting from
+// their own browser, confirms the sign-in was theirs. Sandbox code can upload
+// a credential but can never call this route.
+modelProviderAccountRoutes.post(
+  "/me/model-provider-accounts/:id/confirm",
+  OWN_ACCOUNTS_MANAGE,
+  (c) =>
+    dispatch(c, async (_request, env, params, ctx) => {
+      const id = accountId(params.id);
+      if (id instanceof Response) return id;
+      const store = new ModelProviderAccountStore(ctx.db);
+      const account = await store.getById(id);
+      if (
+        !account ||
+        account.archivedAt !== null ||
+        !isPersonalProvider(account.provider) ||
+        account.createdBy !== ctx.principal.userId
+      ) {
+        return error("Provider account not found", 404);
+      }
+      if (!(await store.confirmPending(id, ctx.principal.userId))) {
+        return error("Provider account is not waiting for confirmation", 409);
+      }
+      await new ProviderUserDefaultStore(ctx.db)
+        .bindSetIfMissing(ctx.principal.userId, account.provider, id, Date.now())
+        .run();
+      return json({ account: await service(env, ctx).get(id) });
+    })
+);
 modelProviderAccountRoutes.delete("/me/model-provider-accounts/:id", OWN_ACCOUNTS_MANAGE, (c) =>
   dispatch(c, async (_request, env, params, ctx) => {
     const id = accountId(params.id);

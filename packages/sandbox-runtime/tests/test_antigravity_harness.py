@@ -181,7 +181,10 @@ async def test_first_session_signs_in_then_runs_the_stashed_request(tmp_path, ag
     assert second.success, second
     assert all(event.get("messageId", "m2") == "m2" for event in events)
     reply = _text(events)
-    assert reply.startswith("Signed in to Antigravity as user@example.com.")
+    assert reply.startswith(
+        "Signed in to Antigravity as user@example.com. To use this account in your other "
+        "sessions, confirm it under Settings > Accounts."
+    )
     assert reply.endswith("Hello from gemini-4-hydrogen")
     assert [provider for provider, _ in credentials.stored] == ["google"]
     saved = json.loads(credentials.stored[0][1])

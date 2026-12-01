@@ -12,6 +12,7 @@ import {
 } from "@open-inspect/shared/types/provider-accounts";
 import {
   archiveProviderAccount,
+  confirmPersonalProviderAccount,
   connectProviderAccount,
   reconnectProviderAccount,
   renameProviderAccount,
@@ -126,6 +127,10 @@ const CONNECTION_STRATEGIES: Partial<Record<SubscriptionProviderId, ConnectionSt
 export const HARNESS_SIGN_IN_INSTRUCTIONS =
   "Sign in from an Antigravity session: start a session on the Antigravity harness and follow the sign-in link.";
 
+/** Shown on an account a session sign-in saved, until its owner confirms it. */
+export const PENDING_CONFIRMATION_HINT =
+  "Signed in from a session. Confirm it if you signed in yourself, and your other sessions can use it. Remove it if you didn't.";
+
 function PersonalProviderCard({
   provider,
   subscriptionName,
@@ -133,6 +138,7 @@ function PersonalProviderCard({
   defaultAccountId,
   saving,
   onMakeDefault,
+  onConfirm,
   onRemove,
 }: {
   provider: SubscriptionProviderId;
@@ -141,6 +147,7 @@ function PersonalProviderCard({
   defaultAccountId: string | undefined;
   saving: boolean;
   onMakeDefault: (account: ModelProviderAccount) => void;
+  onConfirm: (account: ModelProviderAccount) => void;
   onRemove: (account: ModelProviderAccount) => void;
 }) {
   return (
@@ -176,15 +183,28 @@ function PersonalProviderCard({
                     )}
                     {account.status !== "active" && (
                       <span className="rounded bg-warning-muted px-1.5 py-0.5 text-xs text-warning">
-                        {accountStatusLabel(account.status)}
+                        {account.pendingConfirmation
+                          ? "Needs confirmation"
+                          : accountStatusLabel(account.status)}
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Used {relativeDateLabel(account.lastUsedAt)}
-                  </p>
+                  {account.pendingConfirmation ? (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {PENDING_CONFIRMATION_HINT}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Used {relativeDateLabel(account.lastUsedAt)}
+                    </p>
+                  )}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {account.pendingConfirmation && (
+                    <Button size="xs" disabled={saving} onClick={() => onConfirm(account)}>
+                      Confirm
+                    </Button>
+                  )}
                   {account.status === "active" && !isDefault && (
                     <Button
                       size="xs"
@@ -675,6 +695,9 @@ export function ProviderAccountsSettings() {
                   () => setProviderAccountDefault(account.provider, account.id, "provider_account"),
                   "Default updated"
                 )
+              }
+              onConfirm={(account) =>
+                void run(() => confirmPersonalProviderAccount(account.id), "Account confirmed")
               }
               onRemove={(account) => beginConfirmation({ account, action: "archive" })}
             />

@@ -121,6 +121,11 @@ export const modelProviderAccountSchema = z.strictObject({
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
   archivedAt: z.number().int().nonnegative().nullable(),
+  /**
+   * Saved from a session sign-in and not yet confirmed by its owner in the web
+   * app. Such an account is disabled until confirmed. Omitted means false.
+   */
+  pendingConfirmation: z.boolean().optional(),
 });
 export type ModelProviderAccount = z.infer<typeof modelProviderAccountSchema>;
 

@@ -583,8 +583,9 @@ runs on exactly one harness, chosen at create:
   Google sign-in, lives in a per-sandbox directory (`~/.openinspect/antigravity`) passed as
   `--gemini-dir`. Sessions run on the user's own Google AI subscription: the first Antigravity
   session relays agy's sign-in link and takes the code as the user's next message, and the control
-  plane keeps the saved sign-in as that user's account for later sessions. Antigravity runs the
-  Gemini models in the "Google (Antigravity)" catalog group only.
+  plane keeps the saved sign-in as that user's account. The account serves only that session until
+  the user confirms it in Settings, after which later sessions use it. Antigravity runs the Gemini
+  models in the "Google (Antigravity)" catalog group only.
 
 All four harnesses emit the same session events (tokens, tool calls, steps, warnings), so everything
 above the sandbox is harness-neutral. The bridge owns turn completion: a harness reports the outcome

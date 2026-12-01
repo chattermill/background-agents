@@ -121,3 +121,11 @@ CREATE INDEX idx_model_provider_account_user_defaults_account
 CREATE UNIQUE INDEX idx_model_provider_accounts_personal_label
   ON model_provider_accounts(provider, created_by, display_name)
   WHERE provider = 'google' AND archived_at IS NULL;
+
+-- 7. An account a sandbox uploads after an in-session sign-in waits for its
+--    owner. Anything the harness sends, code in the sandbox can send too, so
+--    the upload is stored disabled and names the session it came from. Only
+--    that session may read it back until the owner confirms it from the web
+--    app, which activates it and clears this column. A plain column keeps the
+--    status CHECK, and so the referenced table, as it is.
+ALTER TABLE model_provider_accounts ADD COLUMN pending_confirmation_session_id TEXT;

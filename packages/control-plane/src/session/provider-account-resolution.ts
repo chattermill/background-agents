@@ -220,8 +220,9 @@ export function resolveSessionProviderAuth(
 /**
  * A child session inherits its parent's provider auth, except that a
  * personal-provider account (Google) is only ever used by the user who
- * connected it. When the child runs as someone else, its row binds nothing and
- * the child's harness asks that user to sign in.
+ * connected it, and an account its owner has not confirmed yet only by the
+ * session that signed in. Otherwise the child's row binds nothing and the
+ * child's harness asks its user to sign in.
  */
 export async function inheritProviderAuthForOwner(
   parentAuth: readonly SessionModelProviderAuthInput[],
@@ -232,7 +233,13 @@ export async function inheritProviderAuthForOwner(
     parentAuth.map(async (auth) => {
       if (!isPersonalProvider(auth.provider) || auth.authMode !== "provider_account") return auth;
       const account = await accounts.getById(auth.providerAccountId);
-      if (childOwnerUserId !== null && account?.createdBy === childOwnerUserId) return auth;
+      // An account still waiting for its owner serves only the session it came from.
+      if (
+        childOwnerUserId !== null &&
+        account?.createdBy === childOwnerUserId &&
+        !account.pendingConfirmation
+      )
+        return auth;
       return harnessSignIn(auth.provider, SIGN_IN_REQUIRED_SELECTION_SOURCE);
     })
   );

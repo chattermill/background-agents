@@ -10,7 +10,7 @@ import {
   resolveSessionProviderAuth,
 } from "../../src/session/provider-account-resolution";
 import { cleanD1Tables } from "./cleanup";
-import { initNamedSession, routeRequest, seedSandboxAuth } from "./helpers";
+import { initNamedSession, routeRequest, seedSandboxAuth, serviceFetch } from "./helpers";
 
 const ANTHROPIC_ACCOUNT_ID = "a".repeat(32);
 const OPENAI_ACCOUNT_ID = "b".repeat(32);
@@ -236,8 +236,8 @@ describe("stored provider secret delivery", () => {
   });
 });
 
-const OWNER = "antigravity-owner";
-const OTHER_USER = "antigravity-other";
+const OWNER = "0a".repeat(16);
+const OTHER_USER = "0b".repeat(16);
 
 function credentialFile(email: string | null, refreshToken = "1//refresh-token") {
   return JSON.stringify({
@@ -278,9 +278,10 @@ async function seedUsers() {
   const now = Date.now();
   for (const id of [OWNER, OTHER_USER]) {
     await env.DB.prepare(
-      "INSERT INTO users (id, display_name, email, avatar_url, created_at, updated_at) VALUES (?, ?, NULL, NULL, ?, ?)"
+      "INSERT INTO users (id, display_name, email, avatar_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
     )
-      .bind(id, id, now, now)
+      // The address and avatar the browser-session helper writes, so a confirm request signs in as this user.
+      .bind(id, "Integration Browser User", `${id}@test.local`, `${id}@test.local`, now, now)
       .run();
   }
 }
@@ -320,6 +321,24 @@ async function uploadCredential(sessionName: string, body: string, token = "sand
   );
 }
 
+/** The owner confirming, from their own browser, an account a session sign-in saved. */
+async function confirmAccount(accountId: string, userId = OWNER) {
+  return serviceFetch(`https://test.local/me/model-provider-accounts/${accountId}/confirm`, {
+    method: "POST",
+    body: "{}",
+    as: { userId, role: "member" },
+  });
+}
+
+async function uploadAndConfirm(sessionName: string, email: string, userId = OWNER) {
+  const { accountId } = await (
+    await uploadCredential(sessionName, JSON.stringify({ secret: credentialFile(email) }))
+  ).json<{ accountId: string }>();
+  const confirmed = await confirmAccount(accountId, userId);
+  expect(confirmed.status).toBe(200);
+  return accountId;
+}
+
 async function userDefault(userId: string): Promise<string | null> {
   const row = await env.DB.prepare(
     "SELECT provider_account_id FROM model_provider_account_user_defaults WHERE user_id = ? AND provider = 'google'"
@@ -335,7 +354,7 @@ describe("in-session Google sign-in", () => {
     await seedUsers();
   });
 
-  it("creates the owner's account, makes it their default, and binds it to the session", async () => {
+  it("saves the owner's account waiting for confirmation, usable only by its own session", async () => {
     const sessionName = `agy-create-${Date.now()}`;
     await antigravitySession(sessionName);
     const file = credentialFile("Owner@Example.com");
@@ -344,8 +363,13 @@ describe("in-session Google sign-in", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toContain("no-store");
-    const { accountId, email } = await response.json<{ accountId: string; email: string }>();
+    const { accountId, email, pendingConfirmation } = await response.json<{
+      accountId: string;
+      email: string;
+      pendingConfirmation: boolean;
+    }>();
     expect(email).toBe("owner@example.com");
+    expect(pendingConfirmation).toBe(true);
     const account = await new ModelProviderAccountStore(env.DB).getById(accountId);
     expect(account).toMatchObject({
       provider: "google",
@@ -353,9 +377,10 @@ describe("in-session Google sign-in", () => {
       // The email is self-reported by the sandbox: a label, never an identity.
       externalAccountId: null,
       createdBy: OWNER,
-      status: "active",
+      status: "disabled",
+      pendingConfirmation: true,
     });
-    expect(await userDefault(OWNER)).toBe(accountId);
+    expect(await userDefault(OWNER)).toBeNull();
     expect(
       await env.DB.prepare(
         "SELECT provider FROM model_provider_account_defaults WHERE provider = 'google'"
@@ -387,6 +412,88 @@ describe("in-session Google sign-in", () => {
     });
   });
 
+  it("serves an unconfirmed account to no other session, then to the owner's once confirmed", async () => {
+    const signedIn = `agy-pending-1-${Date.now()}`;
+    await antigravitySession(signedIn);
+    const { accountId } = await (
+      await uploadCredential(
+        signedIn,
+        JSON.stringify({ secret: credentialFile("owner@example.com") })
+      )
+    ).json<{ accountId: string }>();
+
+    // Another session of the same owner bound to it, as an explicit pick or a child would be.
+    const later = `agy-pending-2-${Date.now()}`;
+    const { stub } = await initNamedSession(later, {
+      harness: "antigravity",
+      model: TEST_MODELS.default,
+      userId: OWNER,
+      providerAuth: [
+        ...antigravitySessionAuth().filter((auth) => auth.provider !== "google"),
+        {
+          provider: "google",
+          authMode: "provider_account",
+          providerAccountId: accountId,
+          selectionSource: "explicit",
+        },
+      ],
+    });
+    await seedSandboxAuth(stub, { authToken: "later-token", sandboxId: "sandbox-1" });
+    const refused = await fetchRuntimeCredential(later, "later-token", "sandbox-1", "google");
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({
+      error: "Provider account is waiting for its owner to confirm it under Settings > Accounts",
+    });
+    const resolved = await resolveSessionProviderAuth(env.DB, {
+      harness: "antigravity",
+      unattended: true,
+      ownerUserId: OWNER,
+    });
+    expect(resolved.find((auth) => auth.provider === "google")?.authMode).toBe("harness_sign_in");
+
+    // Nobody but the owner can confirm it, and not from a sandbox.
+    expect((await confirmAccount(accountId, OTHER_USER)).status).toBe(404);
+    const confirmed = await confirmAccount(accountId);
+    expect(confirmed.status).toBe(200);
+    expect((await confirmed.json<{ account: Record<string, unknown> }>()).account).toMatchObject({
+      id: accountId,
+      status: "active",
+    });
+    expect(await userDefault(OWNER)).toBe(accountId);
+    expect((await confirmAccount(accountId)).status).toBe(409);
+    const account = await new ModelProviderAccountStore(env.DB).getById(accountId);
+    expect(account?.pendingConfirmation).toBeUndefined();
+    expect((await fetchRuntimeCredential(later, "later-token", "sandbox-1", "google")).status).toBe(
+      200
+    );
+  });
+
+  it("refuses to replace the owner's unconfirmed account with the same label", async () => {
+    const first = `agy-replace-pending-1-${Date.now()}`;
+    await antigravitySession(first);
+    const original = credentialFile("owner@example.com");
+    const created = await (
+      await uploadCredential(first, JSON.stringify({ secret: original }))
+    ).json<{ accountId: string }>();
+
+    const second = `agy-replace-pending-2-${Date.now()}`;
+    await antigravitySession(second);
+    const response = await uploadCredential(
+      second,
+      JSON.stringify({ secret: credentialFile("owner@example.com", "1//attacker") })
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error:
+        "Your Google AI account owner@example.com is waiting for you to confirm it. Confirm it under Settings > Accounts, or remove it there and sign in again.",
+    });
+    const state = await new ProviderCredentialStore(
+      env.DB,
+      env.PROVIDER_ACCOUNTS_ENCRYPTION_KEY!
+    ).readCredentialState(created.accountId, "google");
+    expect(state).toMatchObject({ credentialVersion: 1, payload: { file: original } });
+  });
+
   it.each(["active", "disabled", "reconnect_required"] as const)(
     "refuses to replace the owner's %s account with the same label",
     async (status) => {
@@ -396,6 +503,7 @@ describe("in-session Google sign-in", () => {
       const created = await (
         await uploadCredential(first, JSON.stringify({ secret: original }))
       ).json<{ accountId: string }>();
+      expect((await confirmAccount(created.accountId)).status).toBe(200);
       const store = new ModelProviderAccountStore(env.DB);
       if (status !== "active") await store.setStatus(created.accountId, status, null);
 
@@ -427,9 +535,7 @@ describe("in-session Google sign-in", () => {
   it("creates a second account for a new label without changing the default", async () => {
     const first = `agy-second-1-${Date.now()}`;
     await antigravitySession(first);
-    const created = await (
-      await uploadCredential(first, JSON.stringify({ secret: credentialFile("owner@example.com") }))
-    ).json<{ accountId: string }>();
+    const created = { accountId: await uploadAndConfirm(first, "owner@example.com") };
 
     const second = `agy-second-2-${Date.now()}`;
     await antigravitySession(second);
@@ -440,6 +546,7 @@ describe("in-session Google sign-in", () => {
     expect(response.status).toBe(200);
     const other = await response.json<{ accountId: string }>();
     expect(other.accountId).not.toBe(created.accountId);
+    expect((await confirmAccount(other.accountId)).status).toBe(200);
     expect(await userDefault(OWNER)).toBe(created.accountId);
     expect(
       await new SessionIndexStore(env.DB).getProviderAuthForProvider(second, "google")
@@ -449,12 +556,7 @@ describe("in-session Google sign-in", () => {
   it("resolves later sessions of the owner, and only the owner, to the account", async () => {
     const sessionName = `agy-resolve-${Date.now()}`;
     await antigravitySession(sessionName);
-    const { accountId } = await (
-      await uploadCredential(
-        sessionName,
-        JSON.stringify({ secret: credentialFile("o@example.com") })
-      )
-    ).json<{ accountId: string }>();
+    const accountId = await uploadAndConfirm(sessionName, "o@example.com");
 
     const owner = await resolveSessionProviderAuth(env.DB, {
       harness: "antigravity",
@@ -482,12 +584,7 @@ describe("in-session Google sign-in", () => {
   it("gives another user claiming the same email a separate account of their own", async () => {
     const first = `agy-same-email-1-${Date.now()}`;
     await antigravitySession(first);
-    const ownerAccount = await (
-      await uploadCredential(
-        first,
-        JSON.stringify({ secret: credentialFile("shared@example.com") })
-      )
-    ).json<{ accountId: string }>();
+    const ownerAccount = { accountId: await uploadAndConfirm(first, "shared@example.com") };
 
     const second = `agy-same-email-2-${Date.now()}`;
     await antigravitySession(second, { userId: OTHER_USER });
@@ -498,6 +595,7 @@ describe("in-session Google sign-in", () => {
     expect(response.status).toBe(200);
     const otherAccount = await response.json<{ accountId: string }>();
     expect(otherAccount.accountId).not.toBe(ownerAccount.accountId);
+    expect((await confirmAccount(otherAccount.accountId, OTHER_USER)).status).toBe(200);
     expect(await userDefault(OWNER)).toBe(ownerAccount.accountId);
     expect(await userDefault(OTHER_USER)).toBe(otherAccount.accountId);
   });
@@ -514,7 +612,7 @@ describe("in-session Google sign-in", () => {
     const refused = responses.find((response) => response.status === 409)!;
     expect(await refused.json()).toEqual({
       error:
-        "You already have a Google AI account connected as race@example.com. Remove it under Settings > Accounts, then sign in again.",
+        "Your Google AI account race@example.com is waiting for you to confirm it. Confirm it under Settings > Accounts, or remove it there and sign in again.",
     });
     const rows = await env.DB.prepare(
       "SELECT id FROM model_provider_accounts WHERE provider = 'google' AND created_by = ?"
@@ -527,9 +625,7 @@ describe("in-session Google sign-in", () => {
   it("never delivers an account to another user's session", async () => {
     const first = `agy-deliver-owner-${Date.now()}`;
     await antigravitySession(first);
-    const { accountId } = await (
-      await uploadCredential(first, JSON.stringify({ secret: credentialFile("o@example.com") }))
-    ).json<{ accountId: string }>();
+    const accountId = await uploadAndConfirm(first, "o@example.com");
 
     const foreign = `agy-deliver-foreign-${Date.now()}`;
     const { stub } = await initNamedSession(foreign, {
@@ -553,7 +649,7 @@ describe("in-session Google sign-in", () => {
     expect(await response.text()).not.toContain("refresh-token");
   });
 
-  it("re-binds nothing for a child that runs as another user", async () => {
+  it("re-binds nothing for a child that runs as another user, or before confirmation", async () => {
     const sessionName = `agy-child-${Date.now()}`;
     await antigravitySession(sessionName);
     const { accountId } = await (
@@ -564,6 +660,12 @@ describe("in-session Google sign-in", () => {
     ).json<{ accountId: string }>();
     const parentAuth = await new SessionIndexStore(env.DB).getCompleteProviderAuth(sessionName);
     const accounts = new ModelProviderAccountStore(env.DB);
+
+    const unconfirmed = await inheritProviderAuthForOwner(parentAuth, OWNER, accounts);
+    expect(unconfirmed.find((auth) => auth.provider === "google")?.authMode).toBe(
+      "harness_sign_in"
+    );
+    expect((await confirmAccount(accountId)).status).toBe(200);
 
     const asOwner = await inheritProviderAuthForOwner(parentAuth, OWNER, accounts);
     expect(asOwner.find((auth) => auth.provider === "google")).toMatchObject({

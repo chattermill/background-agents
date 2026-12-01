@@ -54,6 +54,9 @@ THOUGHT_LEVELS = frozenset({"low", "medium", "high", "xhigh"})
 # already queued; a short wait collects them without holding the turn open.
 DRAIN_SECONDS = 0.05
 
+SAVED_NEEDS_CONFIRMATION = (
+    "To use this account in your other sessions, confirm it under Settings > Accounts."
+)
 SIGN_IN_PROMPT = (
     "This session runs on Antigravity with your own Google AI subscription. "
     "Sign in with the Google account that has the subscription:\n\n"
@@ -490,11 +493,9 @@ class AntigravityHarness:
             return None
         await self._stop_sign_in()
         self.log.info("antigravity.signin.completed")
-        unsaved = await self._save_credential()
+        saved = await self._save_credential()
         who = f" as {email}" if email else ""
-        notice = f"Signed in to Antigravity{who}."
-        if unsaved is not None:
-            notice += f" {unsaved}"
+        notice = f"Signed in to Antigravity{who}. {saved}"
         stashed, self._stashed = self._stashed, None
         if stashed is None:
             for event in events.append_notice(notice):
@@ -511,12 +512,13 @@ class AntigravityHarness:
             max_duration_seconds=prompt.max_duration_seconds,
         )
 
-    async def _save_credential(self) -> str | None:
-        """Save the sign-in to the owner's account; returns a user-facing note when it was not saved.
+    async def _save_credential(self) -> str:
+        """Save the sign-in to the owner's account; returns a user-facing note on what happened.
 
-        The sign-in still works for this session either way. A refusal carries
-        the control plane's own instruction (for example, an account with this
-        label already exists and must be removed in Settings first).
+        The sign-in works for this session either way. A saved account waits
+        for the owner to confirm it in Settings before other sessions use it.
+        A refusal carries the control plane's own instruction (for example, an
+        account with this label already exists and must be removed first).
         """
         unsaved = "The sign-in works for this session but was not saved to your account"
         if self._credentials is None:
@@ -531,7 +533,7 @@ class AntigravityHarness:
         except (OSError, RuntimeCredentialUnavailable) as error:
             self.log.warn("antigravity.credential.save_failed", error_type=type(error).__name__)
             return f"{unsaved}, so the next session will ask you to sign in again."
-        return None
+        return SAVED_NEEDS_CONFIRMATION
 
     async def _stop_sign_in(self) -> None:
         signin, self._signin = self._signin, None

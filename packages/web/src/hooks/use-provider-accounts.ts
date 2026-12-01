@@ -287,6 +287,17 @@ export async function runProviderAccountAction(
   ).account;
 }
 
+/** Confirm that an account a session sign-in saved was the caller's own sign-in. */
+export async function confirmPersonalProviderAccount(id: string) {
+  return (
+    await requestProviderResource(
+      `${PERSONAL_ACCOUNTS_KEY}/${id}/confirm`,
+      modelProviderAccountResponseSchema,
+      { method: "POST", body: {} }
+    )
+  ).account;
+}
+
 export async function archiveProviderAccount(id: string, provider?: SubscriptionProviderId) {
   // A personal account is removed by its owner, who may not manage installation accounts.
   const base = provider && isPersonalProvider(provider) ? PERSONAL_ACCOUNTS_KEY : ACCOUNTS_KEY;

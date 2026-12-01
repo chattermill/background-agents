@@ -15,7 +15,9 @@
  * `PUT` on the same path is the reverse direction for providers whose harness
  * signs in inside the session (Google on Antigravity): the sandbox uploads
  * the credential file the harness saved, and the control plane stores it as
- * the session owner's account and binds it to the session.
+ * the session owner's account and binds it to the session. That account
+ * stays disabled, readable only by the session it came from, until the owner
+ * confirms it in the web app.
  */
 
 import { Hono } from "hono";
@@ -35,7 +37,6 @@ import {
 } from "../auth/model-provider-account-google-adapter";
 import { ModelProviderAccountStore } from "../db/model-provider-accounts";
 import { ProviderCredentialStore } from "../db/provider-account-credentials";
-import { ProviderUserDefaultStore } from "../db/provider-account-user-defaults";
 import { SessionIndexStore } from "../db/session-index";
 import { readBoundedBytes } from "../http/bounded-body";
 import { createLogger } from "../logger";
@@ -131,7 +132,19 @@ async function handleRuntimeCredential(
   }
   if (account.archivedAt !== null) return error("Provider account is archived", 410);
   if (account.status !== "active") {
-    return error(`Provider account is ${account.status.replace("_", " ")}`, 409);
+    // An unconfirmed sandbox sign-in serves only the session it came from,
+    // which already holds the credential, so a restarted bridge keeps working.
+    const pendingFor = account.pendingConfirmation
+      ? await accounts.getPendingConfirmationSessionId(account.id)
+      : null;
+    if (pendingFor !== sessionId) {
+      return error(
+        account.pendingConfirmation
+          ? "Provider account is waiting for its owner to confirm it under Settings > Accounts"
+          : `Provider account is ${account.status.replace("_", " ")}`,
+        409
+      );
+    }
   }
 
   const credentials = new ProviderCredentialStore(ctx.db, env.PROVIDER_ACCOUNTS_ENCRYPTION_KEY);
@@ -224,8 +237,9 @@ function signInRequestError(
 /**
  * Store the credential the harness saved after an in-session sign-in as the
  * session owner's account, and bind it to this session. The account belongs
- * to the owner and to nobody else: a credential for an email another user
- * already connected is refused rather than shared.
+ * to the owner and to nobody else. It is saved disabled and waiting for the
+ * owner: until they confirm it in the web app, only this session reads it,
+ * and it is nobody's default.
  */
 async function handleSignedInCredential(
   request: Request,
@@ -271,7 +285,6 @@ async function handleSignedInCredential(
   const adapter = modelProviderAccountAdapterRegistry.require(provider);
   const accounts = new ModelProviderAccountStore(ctx.db);
   const credentials = new ProviderCredentialStore(ctx.db, env.PROVIDER_ACCOUNTS_ENCRYPTION_KEY);
-  const userDefaults = new ProviderUserDefaultStore(ctx.db);
   const now = Date.now();
 
   // The email in the file is self-reported by the sandbox, so it is only a
@@ -279,7 +292,9 @@ async function handleSignedInCredential(
   // harness sends, other code in the sandbox can send too, so an upload may
   // only create an account. It never replaces, re-activates or rebinds one
   // the owner already has; that would let in-sandbox code substitute another
-  // credential into every later session of the owner.
+  // credential into every later session of the owner. The new account waits
+  // for the owner's confirmation, which only their own browser can give, so
+  // an upload the owner did not make never reaches their other sessions.
   const displayName = (file.email ?? UNLABELLED_GOOGLE_ACCOUNT_NAME).slice(
     0,
     DISPLAY_NAME_MAX_LENGTH
@@ -288,12 +303,15 @@ async function handleSignedInCredential(
     (await accounts.list(provider)).find(
       (account) => account.createdBy === ownerUserId && account.displayName === displayName
     );
-  const labelTaken = () =>
+  const labelTaken = (existing: { pendingConfirmation?: boolean }) =>
     error(
-      `You already have a Google AI account connected as ${displayName}. Remove it under Settings > Accounts, then sign in again.`,
+      existing.pendingConfirmation
+        ? `Your Google AI account ${displayName} is waiting for you to confirm it. Confirm it under Settings > Accounts, or remove it there and sign in again.`
+        : `You already have a Google AI account connected as ${displayName}. Remove it under Settings > Accounts, then sign in again.`,
       409
     );
-  if (await findLabelled()) return labelTaken();
+  const existing = await findLabelled();
+  if (existing) return labelTaken(existing);
 
   const accountId = generateId();
   let written: boolean;
@@ -304,6 +322,8 @@ async function handleSignedInCredential(
         provider,
         displayName,
         externalAccountId: null,
+        status: "disabled",
+        pendingConfirmationSessionId: sessionId,
         actorId: ownerUserId,
         lastVerifiedAt: now,
         now,
@@ -316,15 +336,15 @@ async function handleSignedInCredential(
         accessTokenExpiresAt: null,
         now,
       }),
-      userDefaults.bindSetIfMissing(ownerUserId, provider, accountId, now),
       sessions.bindSignedInProviderAccount(sessionId, provider, accountId),
     ]);
-    written = results[3].meta.changes === 1;
+    written = results[2].meta.changes === 1;
   } catch (cause) {
     if (!/constraint/i.test(cause instanceof Error ? cause.message : String(cause))) throw cause;
     // A concurrent sign-in created the same label first: that is the same
     // refusal as above, not something a retry can change.
-    if (await findLabelled()) return labelTaken();
+    const raced = await findLabelled();
+    if (raced) return labelTaken(raced);
     written = false;
   }
   if (!written) {
@@ -338,7 +358,7 @@ async function handleSignedInCredential(
     session_id: sessionId,
     sandbox_id: sandboxId,
   });
-  return json({ accountId, email: file.email });
+  return json({ accountId, email: file.email, pendingConfirmation: true });
 }
 
 providerRuntimeCredentialRoutes.post(
