@@ -539,7 +539,7 @@ describe("AutomationLaunchAdmissionService", () => {
 
   it("resolves and validates fresh provider routing for each admission", async () => {
     const { deps, service } = admissionHarness();
-    expect(await service.resolveProviderAuth(automation)).toEqual({
+    expect(await service.resolveProviderAuth(automation, "user-1")).toEqual({
       providerAuth: [
         { provider: "openai", authMode: "api_key", selectionSource: "unattended_policy" },
       ],
@@ -553,7 +553,7 @@ describe("AutomationLaunchAdmissionService", () => {
       },
     ]);
 
-    expect(await service.resolveProviderAuth(automation)).toEqual({
+    expect(await service.resolveProviderAuth(automation, "user-1")).toEqual({
       providerAuth: [
         {
           provider: "openai",
@@ -576,12 +576,18 @@ describe("AutomationLaunchAdmissionService", () => {
     );
   });
 
+  it("resolves personal accounts for the execution user, not the automation owner", async () => {
+    const { deps, service } = admissionHarness();
+    await service.resolveProviderAuth(automation, "requester-1");
+    expect(deps.resolveProviderAuth).toHaveBeenCalledWith(automation.id, "codex", "requester-1");
+  });
+
   it("validates the resolved provider routing and retains the original configuration error", async () => {
     const { deps, service } = admissionHarness();
     const error = new HarnessAdmissionError("account incompatible");
     deps.validateHarness.mockRejectedValue(error);
 
-    expect(await service.resolveProviderAuth(automation)).toEqual({ error });
+    expect(await service.resolveProviderAuth(automation, "user-1")).toEqual({ error });
     expect(deps.resolveProviderAuth).toHaveBeenCalledWith(automation.id, "codex", "user-1");
     expect(deps.validateHarness).toHaveBeenCalledWith(
       { harness: "codex", model: automation.model, reasoningEffort: null },
@@ -594,7 +600,7 @@ describe("AutomationLaunchAdmissionService", () => {
     const error = new Error("provider unavailable");
     deps.resolveProviderAuth.mockRejectedValue(error);
 
-    expect(await service.resolveProviderAuth(automation)).toEqual({ error });
+    expect(await service.resolveProviderAuth(automation, "user-1")).toEqual({ error });
     expect(deps.validateHarness).not.toHaveBeenCalled();
   });
 });

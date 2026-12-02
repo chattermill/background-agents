@@ -286,7 +286,10 @@ export class AutomationInvocationService {
     // account an admitted child uses.
     const providerAuthSnapshot: ProviderAuthSnapshot =
       launchCandidates.length > 0
-        ? await this.deps.admission.resolveProviderAuth(automation)
+        ? await this.deps.admission.resolveProviderAuth(
+            automation,
+            executionPrincipal.platformUserId
+          )
         : { providerAuth: [] };
 
     // Only a firing that can launch something replaces the run in flight. One whose
@@ -704,7 +707,10 @@ export class AutomationInvocationService {
       launch: {
         executionPrincipal,
         authorization,
-        providerAuthSnapshot: await this.deps.admission.resolveProviderAuth(automation),
+        providerAuthSnapshot: await this.deps.admission.resolveProviderAuth(
+          automation,
+          executionPrincipal.platformUserId
+        ),
         targets,
         launchError,
         retryable: true,

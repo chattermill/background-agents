@@ -16,7 +16,11 @@ export interface LaunchAdmissionOperations {
     targets: ReadonlyMap<string, LaunchTargetSnapshot>;
     teamGrantsVersion: TeamGrantsVersion;
   } | null>;
-  resolveProviderAuth(automation: AutomationRow): Promise<ProviderAuthSnapshot>;
+  /** `executionUserId` is the user the session runs as: the owner, or a manual trigger's requester. */
+  resolveProviderAuth(
+    automation: AutomationRow,
+    executionUserId: string
+  ): Promise<ProviderAuthSnapshot>;
 }
 
 export interface AutomationLaunchAdmissionServiceDeps {
@@ -59,14 +63,20 @@ export class AutomationLaunchAdmissionService implements LaunchAdmissionOperatio
   }
 
   /** Freeze provider routing before admission; configuration errors become child launch failures. */
-  async resolveProviderAuth(automation: AutomationRow): Promise<ProviderAuthSnapshot> {
+  async resolveProviderAuth(
+    automation: AutomationRow,
+    executionUserId: string
+  ): Promise<ProviderAuthSnapshot> {
     try {
       const harness = getValidHarnessOrDefault(automation.harness);
-      // Personal provider accounts resolve from the automation owner's own accounts.
+      // Personal provider accounts come only from the user the session runs as.
+      // A manual trigger by someone else uses that requester's own account, and
+      // is refused like any unattended launch when they have none; it never
+      // picks up the automation owner's.
       const providerAuth = await this.deps.resolveProviderAuth(
         automation.id,
         harness,
-        automation.user_id
+        executionUserId
       );
       await this.deps.validateHarness(
         { harness, model: automation.model, reasoningEffort: automation.reasoning_effort },

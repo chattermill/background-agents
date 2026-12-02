@@ -196,6 +196,32 @@ function invocationHarness() {
 }
 
 describe("AutomationInvocationService", () => {
+  it("resolves provider routing for the user the session runs as", async () => {
+    const { deps, service } = invocationHarness();
+    await service.start({ automation, source: "schedule", actorKind: "system" });
+    expect(deps.admission.resolveProviderAuth).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: automation.id }),
+      automation.user_id
+    );
+
+    // A manual trigger by another member runs as that member, so personal
+    // accounts must come from them, never from the automation's owner.
+    await service.start({
+      automation,
+      source: "manual",
+      actorKind: "person",
+      executionPrincipal: {
+        platformUserId: "requester-1",
+        participantUserId: "requester-1",
+        scmEnrichment: null,
+      },
+    });
+    expect(deps.admission.resolveProviderAuth).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: automation.id }),
+      "requester-1"
+    );
+  });
+
   it("accepts the receipt after insertion and continues launch when receipt repair fails", async () => {
     const { deps, service } = invocationHarness();
     deps.store.acceptFollowUpReceipt.mockRejectedValue(new Error("receipt write failed"));
