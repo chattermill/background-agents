@@ -134,6 +134,9 @@ class AntigravityHarness:
         self._applied: dict[str, str] = {}
         self._turn_active = False
         self._signin: AgySignIn | None = None
+        # Sign-ins whose login process could not be confirmed stopped. They no
+        # longer accept codes, but every later stop retries them.
+        self._unstopped_signins: list[AgySignIn] = []
         self._signin_url: str | None = None
         self._stashed: HarnessPrompt | None = None
         self.tier: str | None = None
@@ -579,11 +582,24 @@ class AntigravityHarness:
             return f"{unsaved}, so the next session will ask you to sign in again."
         return SAVED_NEEDS_CONFIRMATION
 
-    async def _stop_sign_in(self) -> None:
+    async def _stop_sign_in(self, timeout_seconds: float = STOP_TIMEOUT_SECONDS) -> bool:
+        """End the current sign-in and retry any earlier one; True when all are stopped."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max(0.0, timeout_seconds)
         signin, self._signin = self._signin, None
         self._signin_url = None
-        if signin is not None:
-            await signin.stop()
+        pending = self._unstopped_signins + ([signin] if signin is not None else [])
+        self._unstopped_signins = []
+        for handle in pending:
+            if not await handle.stop(timeout_seconds=max(0.0, deadline - loop.time())):
+                self._unstopped_signins.append(handle)
+        if self._unstopped_signins:
+            self.log.error(
+                "antigravity.signin.containment_unconfirmed",
+                count=len(self._unstopped_signins),
+            )
+            return False
+        return True
 
     # -- stopping -----------------------------------------------------------
 
@@ -604,14 +620,8 @@ class AntigravityHarness:
         """
         loop = asyncio.get_running_loop()
         deadline = loop.time() + max(0.0, timeout_seconds)
-        signin, self._signin = self._signin, None
-        self._signin_url = None
         self._stashed = None
-        signin_stopped = True
-        if signin is not None:
-            signin_stopped = await signin.stop(timeout_seconds=timeout_seconds)
-            if not signin_stopped:
-                self.log.error("antigravity.signin.containment_unconfirmed")
+        signin_stopped = await self._stop_sign_in(timeout_seconds)
         client = self._client
         if client is None:
             return signin_stopped

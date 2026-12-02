@@ -517,6 +517,31 @@ async def test_stopping_during_sign_in_reaps_the_login_and_drops_the_request(tmp
     assert "Open this link" in _text(events)
 
 
+async def test_a_sign_in_that_will_not_stop_is_retried_and_accepts_no_code(tmp_path, agy):
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        await _run(harness, "original request", "m1")
+        signin = harness._signin
+        assert signin is not None
+        real_stop = signin.stop
+        attempts = []
+
+        async def stubborn_stop(timeout_seconds):
+            attempts.append(timeout_seconds)
+            return False if len(attempts) == 1 else await real_stop(timeout_seconds=timeout_seconds)
+
+        signin.stop = stubborn_stop
+        assert not await harness.stop_execution(1)
+        # No longer the active sign-in, so a pasted code cannot reach it,
+        # but it is kept so the next stop retries it.
+        assert harness._signin is None and harness._unstopped_signins == [signin]
+        assert await harness.stop_execution(5)
+        assert harness._unstopped_signins == [] and len(attempts) == 2
+        assert not signin.waiting
+    finally:
+        await harness.close()
+
+
 async def test_cancelling_a_sign_in_turn_clears_the_pending_sign_in(tmp_path, agy):
     harness = _harness(tmp_path, agy, managed=False)
     reached = asyncio.Event()
