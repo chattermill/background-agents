@@ -571,6 +571,42 @@ async def test_a_cancelled_sign_in_stop_keeps_the_handle_for_retry(tmp_path, agy
         await harness.close()
 
 
+async def test_cancelling_the_real_sign_in_stop_mid_wait_keeps_the_process(
+    tmp_path, agy, monkeypatch
+):
+    from sandbox_runtime.harness.antigravity import signin as signin_module
+
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        await _run(harness, "original request", "m1")
+        signin = harness._signin
+        assert signin is not None
+        process = signin._process
+        real_wait = signin_module.wait_for_process_exit
+        waiting = asyncio.Event()
+
+        async def blocked_wait(proc):
+            waiting.set()
+            await asyncio.sleep(3600)
+
+        # The real AgySignIn.stop() runs; only its wait for the exit blocks.
+        monkeypatch.setattr(signin_module, "wait_for_process_exit", blocked_wait)
+        task = asyncio.create_task(harness.stop_execution(30))
+        await waiting.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert signin._process is process
+        assert harness._unstopped_signins == [signin]
+
+        monkeypatch.setattr(signin_module, "wait_for_process_exit", real_wait)
+        assert await harness.stop_execution(5)
+        assert process.returncode is not None
+        assert signin._process is None and harness._unstopped_signins == []
+    finally:
+        await harness.close()
+
+
 async def test_cancelling_a_sign_in_turn_clears_the_pending_sign_in(tmp_path, agy):
     harness = _harness(tmp_path, agy, managed=False)
     reached = asyncio.Event()

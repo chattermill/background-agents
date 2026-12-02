@@ -114,7 +114,9 @@ class AgySignIn:
         process = self._process
         if process is not None and process.returncode is None:
             for sig, share in ((signal.SIGTERM, 0.5), (signal.SIGKILL, 1.0)):
-                with contextlib.suppress(ProcessLookupError):
+                # A group whose leader exited but is not yet reaped raises
+                # PermissionError on macOS; the wait below reaps it either way.
+                with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(process.pid, sig)
                 budget = max(0.0, (deadline - loop.time()) * share)
                 with contextlib.suppress(TimeoutError):
