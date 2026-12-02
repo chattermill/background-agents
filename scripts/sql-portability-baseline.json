@@ -61,7 +61,7 @@
         "reason": "sessions_seed_legacy_provider_auth (already in 0064, re-created with a third row) covers sessions the previous worker inserts between the migration and the new worker deploy, which the new worker rejects as incomplete without an anthropic row."
       }
     },
-    "terraform/d1/migrations/0112_antigravity_harness.sql": {
+    "terraform/d1/migrations/0113_antigravity_harness.sql": {
       "create-trigger": {
         "occurrences": ["CREATE TRIGGER"],
         "reason": "sessions_seed_legacy_provider_auth (already in 0064 and 0076, re-created with a fourth row) covers sessions the previous worker inserts between the migration and the new worker deploy, which the new worker rejects as incomplete without a google row. It is dropped before the session_model_provider_auth rebuild because it names that table."
