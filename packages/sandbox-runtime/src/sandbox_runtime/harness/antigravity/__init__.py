@@ -468,10 +468,13 @@ class AntigravityHarness:
             result = request.result()
         finally:
             self._turn_active = False
-            for task in (request, notification):
-                if task is not None and not task.done():
+            # Gather even finished tasks, so an exception one raised just before
+            # cancellation is still observed.
+            tasks = [task for task in (request, notification) if task is not None]
+            for task in tasks:
+                if not task.done():
                     task.cancel()
-                    await asyncio.gather(task, return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
         for event in events.finish(result):
             await emit(event)
         reason = result.get("stopReason")
@@ -588,11 +591,13 @@ class AntigravityHarness:
         deadline = loop.time() + max(0.0, timeout_seconds)
         signin, self._signin = self._signin, None
         self._signin_url = None
-        pending = self._unstopped_signins + ([signin] if signin is not None else [])
-        self._unstopped_signins = []
-        for handle in pending:
-            if not await handle.stop(timeout_seconds=max(0.0, deadline - loop.time())):
-                self._unstopped_signins.append(handle)
+        # Each handle leaves the retry list only once its stop is confirmed, so a
+        # cancellation mid-stop keeps it for the next attempt.
+        if signin is not None:
+            self._unstopped_signins.append(signin)
+        for handle in list(self._unstopped_signins):
+            if await handle.stop(timeout_seconds=max(0.0, deadline - loop.time())):
+                self._unstopped_signins.remove(handle)
         if self._unstopped_signins:
             self.log.error(
                 "antigravity.signin.containment_unconfirmed",

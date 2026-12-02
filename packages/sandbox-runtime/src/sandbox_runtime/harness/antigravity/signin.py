@@ -104,13 +104,15 @@ class AgySignIn:
         return signed_in.group(1).decode(errors="replace")
 
     async def stop(self, timeout_seconds: float = STOP_TIMEOUT_SECONDS) -> bool:
-        """End the sign-in; True when the login process is confirmed gone within the budget."""
+        """End the sign-in; True when the login process is confirmed gone within the budget.
+
+        The process handle is dropped only once the process has exited, so a
+        failed or cancelled stop can be retried.
+        """
         loop = asyncio.get_running_loop()
         deadline = loop.time() + max(0.0, timeout_seconds)
-        process, self._process = self._process, None
-        stopped = True
+        process = self._process
         if process is not None and process.returncode is None:
-            stopped = False
             for sig, share in ((signal.SIGTERM, 0.5), (signal.SIGKILL, 1.0)):
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(process.pid, sig)
@@ -118,16 +120,15 @@ class AgySignIn:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(wait_for_process_exit(process), budget)
                 if process.returncode is not None:
-                    stopped = True
                     break
-            if not stopped:
-                # Keep the handle so a later stop can still reap it.
-                self._process = process
-        if self._reader is not None and stopped:
+            if process.returncode is None:
+                return False
+        self._process = None
+        if self._reader is not None:
             self._reader.cancel()
             await asyncio.gather(self._reader, return_exceptions=True)
             self._reader = None
-        return stopped
+        return True
 
     async def _read(self) -> None:
         assert self._process is not None and self._process.stdout is not None

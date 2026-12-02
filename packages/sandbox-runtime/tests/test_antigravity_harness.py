@@ -542,6 +542,35 @@ async def test_a_sign_in_that_will_not_stop_is_retried_and_accepts_no_code(tmp_p
         await harness.close()
 
 
+async def test_a_cancelled_sign_in_stop_keeps_the_handle_for_retry(tmp_path, agy):
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        await _run(harness, "original request", "m1")
+        signin = harness._signin
+        assert signin is not None
+        process = signin._process
+        real_stop = signin.stop
+        entered = asyncio.Event()
+
+        async def hanging_stop(timeout_seconds):
+            entered.set()
+            await asyncio.sleep(3600)
+
+        signin.stop = hanging_stop
+        task = asyncio.create_task(harness.stop_execution(5))
+        await entered.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        # The cancelled stop kept ownership of the login process.
+        assert harness._unstopped_signins == [signin] and signin._process is process
+        signin.stop = real_stop
+        assert await harness.stop_execution(5)
+        assert harness._unstopped_signins == [] and process.returncode is not None
+    finally:
+        await harness.close()
+
+
 async def test_cancelling_a_sign_in_turn_clears_the_pending_sign_in(tmp_path, agy):
     harness = _harness(tmp_path, agy, managed=False)
     reached = asyncio.Event()
