@@ -894,6 +894,17 @@ export const TOOLS: ToolDefinition[] = [
           "firing is skipped and trigger_automation is refused. Recurring schedules only; " +
           "defaults to 1, one at a time."
       ),
+      cancel_in_progress: createAutomationRequestSchema.shape.cancelInProgress.describe(
+        "GitHub event triggers only. When true, an event for a pull request, issue or workflow " +
+          "run that already has a run in progress stops that run and starts a new one, instead " +
+          "of being skipped. Defaults to false."
+      ),
+      commit_status_context: createAutomationRequestSchema.shape.commitStatusContext.describe(
+        "GitHub PR Opened, PR Updated or PR Ready for Review triggers only. Name of a commit " +
+          "status (for example open-inspect) each run posts on the pull request's head commit: " +
+          "pending while it runs, then success or failure, so branch protection can require it. " +
+          "Omit to post none."
+      ),
     },
     run: (client, args) => {
       const triggerType = args.trigger_type;
@@ -930,6 +941,8 @@ export const TOOLS: ToolDefinition[] = [
         model: args.model,
         reasoningEffort: args.reasoning_effort,
         maxConcurrentRuns: args.max_concurrent_runs,
+        cancelInProgress: args.cancel_in_progress,
+        commitStatusContext: args.commit_status_context,
       } satisfies CreateAutomationRequest);
     },
   }),

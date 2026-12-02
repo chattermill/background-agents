@@ -9,6 +9,7 @@ import {
 } from "@open-inspect/shared/cron";
 import {
   conditionRegistry,
+  githubEventSupportsCommitStatus,
   normalizeSlackChannelConditions,
   validateTriggerConditions,
   type TriggerConfig,
@@ -113,10 +114,31 @@ const MAX_RETRIES_SCHEDULE_ONLY_ERROR = "maxRetries above 0 is only valid for sc
 const MAX_CONCURRENT_RUNS_RECURRING_ONLY_ERROR =
   "maxConcurrentRuns above 1 is only valid for recurring schedule triggers";
 
+/**
+ * Cancelling a run in flight needs events that share a concurrency key, which GitHub event
+ * triggers carry (one key per pull request, issue, or workflow run). Off is accepted everywhere.
+ */
+const CANCEL_IN_PROGRESS_GITHUB_ONLY_ERROR =
+  "cancelInProgress is only valid for GitHub event triggers";
+
 function exceedsSerializedConcurrency(maxConcurrentRuns: number | undefined): boolean {
   return (
     maxConcurrentRuns !== undefined && maxConcurrentRuns > DEFAULT_AUTOMATION_MAX_CONCURRENT_RUNS
   );
+}
+
+/**
+ * A commit status needs a head commit to land on, so only PR events that point at the
+ * pull request's current head may post one.
+ */
+const COMMIT_STATUS_PR_EVENTS_ONLY_ERROR =
+  "commitStatusContext is only valid for GitHub PR Opened, PR Updated and PR Ready for Review triggers";
+
+function commitStatusAllowed(
+  triggerType: AutomationTriggerType,
+  eventType: string | null | undefined
+): boolean {
+  return triggerType === "github_event" && githubEventSupportsCommitStatus(eventType);
 }
 
 async function handleCreateAutomation(
@@ -236,6 +258,9 @@ async function handleCreateAutomation(
   ) {
     return error(MAX_CONCURRENT_RUNS_RECURRING_ONLY_ERROR, 400);
   }
+  if (body.cancelInProgress && triggerType !== "github_event") {
+    return error(CANCEL_IN_PROGRESS_GITHUB_ONLY_ERROR, 400);
+  }
 
   // Schedule-specific validation
   if (isSchedule) {
@@ -267,6 +292,9 @@ async function handleCreateAutomation(
 
   const eventTypeError = getTriggerEventTypeError(triggerType, body.eventType);
   if (eventTypeError) return error(eventTypeError, 400);
+  if (body.commitStatusContext && !commitStatusAllowed(triggerType, body.eventType)) {
+    return error(COMMIT_STATUS_PR_EVENTS_ONLY_ERROR, 400);
+  }
   const triggerOptionsError = getTriggerOptionsError(triggerType, body.triggerConfig);
   if (triggerOptionsError) return error(triggerOptionsError, 400);
 
@@ -412,6 +440,8 @@ async function handleCreateAutomation(
     max_retries: body.maxRetries ?? 0,
     sandbox_timeout_ms: body.sandboxTimeoutMs ?? null,
     max_concurrent_runs: body.maxConcurrentRuns ?? DEFAULT_AUTOMATION_MAX_CONCURRENT_RUNS,
+    cancel_in_progress: body.cancelInProgress ? 1 : 0,
+    commit_status_context: body.commitStatusContext ?? null,
     created_by: enforced.participantUserId,
     user_id: resolvedUserId,
     created_at: now,
@@ -538,6 +568,9 @@ async function handleUpdateAutomation(
     (existingTriggerType !== "schedule" || existing.schedule_once_at != null)
   ) {
     return error(MAX_CONCURRENT_RUNS_RECURRING_ONLY_ERROR, 400);
+  }
+  if (body.cancelInProgress && existingTriggerType !== "github_event") {
+    return error(CANCEL_IN_PROGRESS_GITHUB_ONLY_ERROR, 400);
   }
 
   let replacementProviderSelections: ModelProviderSelections | null = null;
@@ -691,6 +724,9 @@ async function handleUpdateAutomation(
   if (body.maxConcurrentRuns !== undefined) {
     updateFields.max_concurrent_runs = body.maxConcurrentRuns;
   }
+  if (body.cancelInProgress !== undefined) {
+    updateFields.cancel_in_progress = body.cancelInProgress ? 1 : 0;
+  }
   if (body.harness !== undefined) updateFields.harness = nextHarness;
   if (body.model !== undefined) updateFields.model = nextModel;
   // A harness switch can invalidate the stored effort just like a model change.
@@ -809,6 +845,21 @@ async function handleUpdateAutomation(
     body.eventType !== undefined ? body.eventType : (existing.event_type ?? undefined);
   const eventTypeError = getTriggerEventTypeError(existingTriggerType, effectiveEventType);
   if (eventTypeError) return error(eventTypeError, 400);
+  // Judged against the context the automation will have after this write, so moving a
+  // reporting automation to an event without a head commit has to clear it too.
+  const effectiveCommitStatusContext =
+    body.commitStatusContext !== undefined
+      ? body.commitStatusContext
+      : (existing.commit_status_context ?? null);
+  if (
+    effectiveCommitStatusContext &&
+    !commitStatusAllowed(existingTriggerType, effectiveEventType)
+  ) {
+    return error(COMMIT_STATUS_PR_EVENTS_ONLY_ERROR, 400);
+  }
+  if (body.commitStatusContext !== undefined) {
+    updateFields.commit_status_context = body.commitStatusContext;
+  }
   const triggerOptionsError = getTriggerOptionsError(existingTriggerType, body.triggerConfig);
   if (triggerOptionsError) return error(triggerOptionsError, 400);
 

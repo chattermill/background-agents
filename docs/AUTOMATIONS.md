@@ -306,6 +306,16 @@ actor; comments offer actor. PR opened and PR updated also offer **Draft**. Chan
 removes conditions the new one cannot answer, and the form says which. GitHub webhook payloads carry
 no file list, so path-pattern filtering is not offered for any GitHub event.
 
+**Commit status** (`commitStatusContext`) makes a PR Opened, PR Updated or PR Ready for Review
+automation report each run on the pull request's head commit under that name, for example
+`open-inspect`: `pending` when the run starts, then `success` or `failure` when it finishes,
+including runs the recovery sweep fails. The status links to the run's session when `WEB_APP_URL` is
+set. Branch protection can then require it. The head commit is recorded when the event fires, so a
+later push leaves the older commit's status alone and the new run reports on the new head. A skipped
+run posts nothing. Posting is best effort: a refused post is logged and never fails the run. It
+needs the GitHub App's **Commit statuses: Read & Write** permission. Other triggers and PR Closed
+reject the field.
+
 A pull request that an automation run's own prompt opens is authored by the GitHub App, so its PR
 opened event carries the App bot login (for example `my-app[bot]`) as actor, not the executor's; an
 actor condition that names the executor no longer matches that event.
@@ -604,16 +614,16 @@ reason, and session link.
 
 ### Run Statuses
 
-| Status              | Meaning                                                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| **Starting**        | A session is being created for this run.                                                                            |
-| **Running**         | At least one session is actively executing.                                                                         |
-| **Retrying**        | A scheduled run failed to start and is waiting to launch again (see [Launch Retries](#launch-retries)).             |
-| **Completed**       | Every session finished successfully.                                                                                |
-| **Failed**          | Every session encountered an error. The failure reason is shown on the run.                                         |
-| **Partial failure** | A multi-repository run where some repositories completed and some failed.                                           |
-| **Skipped**         | A previous run was still active, or a scheduled firing was denied execution authorization.                          |
-| **Unauthorized**    | GitHub event admission found no owning-team grant for the repository (`repo_not_granted`); no session was launched. |
+| Status              | Meaning                                                                                                               |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **Starting**        | A session is being created for this run.                                                                              |
+| **Running**         | At least one session is actively executing.                                                                           |
+| **Retrying**        | A scheduled run failed to start and is waiting to launch again (see [Launch Retries](#launch-retries)).               |
+| **Completed**       | Every session finished successfully.                                                                                  |
+| **Failed**          | Every session encountered an error. The failure reason is shown on the run.                                           |
+| **Partial failure** | A multi-repository run where some repositories completed and some failed.                                             |
+| **Skipped**         | A previous run was still active, a newer event replaced it, or a scheduled firing was denied execution authorization. |
+| **Unauthorized**    | GitHub event admission found no owning-team grant for the repository (`repo_not_granted`); no session was launched.   |
 
 When authorized, click **View session** to open the session with its output and artifacts.
 Automation read access is not session read access: history redacts session IDs, titles, and artifact
@@ -654,6 +664,21 @@ Event-driven automations use concurrency keys instead. For inbound webhooks, ret
 `idempotencyKey` are treated as the same event, but separate deliveries without a shared
 `idempotencyKey` can overlap. Deliveries that share a `sessionKey` are keyed by it: a later one
 continues the first run's session rather than overlapping it.
+
+GitHub Event automations can turn on **Replace the run in progress** (`cancelInProgress`, default
+off). A new event whose concurrency key already has a run in progress then marks that run
+**Skipped** with reason `superseded`, asks its sessions to stop (best effort: a failed cancel can
+leave an old session working until it finishes on its own), and starts its own run, so the newest
+push to a pull request wins rather than losing. The replacement commits in the same batch as the new
+firing's insert, so an event that is refused (authorization, team admission, stale grants, provider
+routing, or no target that can launch) or deduplicated never stops a run. It applies within one
+automation; events for other automations on the same pull request are unaffected. Only an event with
+the same concurrency key replaces a run: issue comment events are keyed per comment, so a second
+comment on an issue starts its own run. A run superseded while its launch is still creating the
+session gets no first prompt, and its session is sent one best-effort stop request (if that fails,
+the session can keep running unobserved, as with any failed cancel). A superseded run neither adds
+nor clears an auto-pause failure. `cancelInProgress` is rejected for anything but a GitHub Event
+trigger.
 
 Slack Message triggers key concurrency by thread. Replies in a thread are not skipped — until the
 session has been idle for 7 days they continue the same session (while the run starts, during it,

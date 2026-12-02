@@ -3,6 +3,7 @@
 import { useState } from "react";
 import {
   dedupeConditionsBySemanticKey,
+  githubEventSupportsCommitStatus,
   isGitHubConditionCompatible,
   triggerSources,
   TRIGGER_TYPE_TO_SOURCE,
@@ -11,6 +12,7 @@ import {
   type TriggerCondition,
 } from "@open-inspect/shared/triggers";
 import {
+  MAX_AUTOMATION_COMMIT_STATUS_CONTEXT_LENGTH,
   MAX_AUTOMATION_CONCURRENT_RUNS,
   MAX_AUTOMATION_RETRIES,
 } from "@open-inspect/shared/types/automations";
@@ -377,6 +379,29 @@ export function AutomationTriggerConfigurationFields({
         </div>
       )}
 
+      {value.type === "github_event" && githubEventSupportsCommitStatus(value.eventType) && (
+        <div>
+          <label
+            htmlFor="automation-commit-status-context"
+            className="block text-sm font-medium text-foreground mb-1.5"
+          >
+            Commit status
+          </label>
+          <Input
+            id="automation-commit-status-context"
+            value={value.commitStatusContext}
+            onChange={(event) => update({ commitStatusContext: event.target.value })}
+            placeholder="open-inspect"
+            maxLength={MAX_AUTOMATION_COMMIT_STATUS_CONTEXT_LENGTH}
+          />
+          <FieldDescription>
+            Post a commit status with this name on the pull request&apos;s head commit: pending
+            while the run is in progress, then success or failure. Branch protection can require it.
+            Leave empty to post none. Requires the GitHub App&apos;s Commit statuses permission.
+          </FieldDescription>
+        </div>
+      )}
+
       {!isSchedule && TRIGGER_TYPE_TO_SOURCE[value.type] && (
         <fieldset className="m-0 min-w-0 border-0 p-0">
           <legend className="block text-sm font-medium text-foreground mb-1.5">
@@ -411,6 +436,25 @@ export function AutomationTriggerConfigurationFields({
             <p className="mt-1 text-xs text-destructive">{slackChannelError}</p>
           )}
         </fieldset>
+      )}
+
+      {value.type === "github_event" && (
+        <label className="flex items-center justify-between gap-4">
+          <span>
+            <span className="block text-sm font-medium text-foreground">
+              Replace the run in progress
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              When a new event arrives for the same pull request, issue or workflow run while a run
+              is in progress, stop that run and start a new one. Otherwise the new event is skipped.
+            </span>
+          </span>
+          <Switch
+            aria-label="Replace the run in progress"
+            checked={value.cancelInProgress}
+            onCheckedChange={(checked) => update({ cancelInProgress: checked })}
+          />
+        </label>
       )}
 
       {value.type === "slack_event" && (
