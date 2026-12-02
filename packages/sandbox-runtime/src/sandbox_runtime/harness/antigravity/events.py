@@ -211,11 +211,12 @@ class AcpTurnEvents:
         if not isinstance(call_id, str) or not call_id:
             return []
         # Updates may be sparse: carry forward what the first frame named.
+        # A field an update omits keeps its last value; one it sends replaces it.
         known = self._tools.setdefault(call_id, {})
-        for key in ("name", "kind", "rawInput", "args"):
+        for key in ("name", "kind", "rawInput", "args", "status", "content", "rawOutput"):
             if update.get(key) is not None:
                 known[key] = update[key]
-        status = update.get("status")
+        status = known.get("status")
         bridge_status = "error" if status == "failed" else _STATUS.get(status or "", "running")
         return [
             {
@@ -225,7 +226,7 @@ class AcpTurnEvents:
                 "tool": canonical_tool_name(str(known.get("name") or ""), known.get("kind")),
                 "args": _args(known.get("rawInput") or known.get("args")),
                 "status": bridge_status,
-                "output": _tool_output(update) if bridge_status != "running" else "",
+                "output": _tool_output(known) if bridge_status != "running" else "",
             }
         ]
 

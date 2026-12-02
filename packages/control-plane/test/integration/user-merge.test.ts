@@ -438,6 +438,96 @@ describe("mergeUsers", () => {
     });
   });
 
+  it("relabels a colliding Google account and keeps the survivor's own default", async () => {
+    await insertCanonicalUser({ id: SURVIVOR, email: "person@example.com" });
+    await insertCanonicalUser({ id: LOSER, email: null });
+    const account = (id: string, owner: string, label: string) =>
+      env.DB.prepare(
+        `INSERT INTO model_provider_accounts
+          (id, provider, display_name, status, created_by, updated_by, created_at, updated_at)
+         VALUES (?, 'google', ?, 'active', ?, ?, 1, 1)`
+      ).bind(id, label, owner, owner);
+    const userDefault = (owner: string, accountId: string) =>
+      env.DB.prepare(
+        `INSERT INTO model_provider_account_user_defaults
+          (user_id, provider, provider_account_id, created_at, updated_at)
+         VALUES (?, 'google', ?, 1, 1)`
+      ).bind(owner, accountId);
+    await env.DB.batch([
+      account("survivor-google", SURVIVOR, "person@gmail.com"),
+      account("loserdup-google", LOSER, "person@gmail.com"),
+      account("loserown-google", LOSER, "other@gmail.com"),
+      userDefault(SURVIVOR, "survivor-google"),
+      userDefault(LOSER, "loserdup-google"),
+    ]);
+
+    const preview = await mergeUsers(env.DB, {
+      survivorId: SURVIVOR,
+      loserId: LOSER,
+      dryRun: true,
+    });
+    const result = await mergeUsers(env.DB, { survivorId: SURVIVOR, loserId: LOSER });
+
+    expect(preview.counts).toMatchObject({
+      providerAccountLabelsDisambiguated: 1,
+      providerAccountsCreatedRepointed: 2,
+      providerAccountUserDefaultsDeduped: 1,
+      providerAccountUserDefaultsRepointed: 0,
+    });
+    expect(result.counts).toEqual(preview.counts);
+    const accounts = await env.DB.prepare(
+      `SELECT id, display_name, created_by FROM model_provider_accounts
+       WHERE provider = 'google' ORDER BY id`
+    ).all();
+    expect(accounts.results).toEqual([
+      {
+        id: "loserdup-google",
+        display_name: "person@gmail.com (merged loserdup)",
+        created_by: SURVIVOR,
+      },
+      { id: "loserown-google", display_name: "other@gmail.com", created_by: SURVIVOR },
+      { id: "survivor-google", display_name: "person@gmail.com", created_by: SURVIVOR },
+    ]);
+    expect(
+      (
+        await env.DB.prepare(
+          `SELECT user_id, provider_account_id FROM model_provider_account_user_defaults`
+        ).all()
+      ).results
+    ).toEqual([{ user_id: SURVIVOR, provider_account_id: "survivor-google" }]);
+  });
+
+  it("moves the loser's Google default when the survivor has none", async () => {
+    await insertCanonicalUser({ id: SURVIVOR, email: "person@example.com" });
+    await insertCanonicalUser({ id: LOSER, email: null });
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO model_provider_accounts
+          (id, provider, display_name, status, created_by, updated_by, created_at, updated_at)
+         VALUES ('loser-google', 'google', 'person@gmail.com', 'active', ?, ?, 1, 1)`
+      ).bind(LOSER, LOSER),
+      env.DB.prepare(
+        `INSERT INTO model_provider_account_user_defaults
+          (user_id, provider, provider_account_id, created_at, updated_at)
+         VALUES (?, 'google', 'loser-google', 1, 1)`
+      ).bind(LOSER),
+    ]);
+
+    const result = await mergeUsers(env.DB, { survivorId: SURVIVOR, loserId: LOSER });
+
+    expect(result.counts).toMatchObject({
+      providerAccountLabelsDisambiguated: 0,
+      providerAccountUserDefaultsRepointed: 1,
+    });
+    expect(
+      (
+        await env.DB.prepare(
+          `SELECT user_id, provider_account_id FROM model_provider_account_user_defaults`
+        ).all()
+      ).results
+    ).toEqual([{ user_id: SURVIVOR, provider_account_id: "loser-google" }]);
+  });
+
   it("keeps keyboard preference collision preview and execution counts aligned", async () => {
     await insertCanonicalUser({ id: SURVIVOR, email: "person@example.com" });
     await insertCanonicalUser({ id: LOSER, email: null });

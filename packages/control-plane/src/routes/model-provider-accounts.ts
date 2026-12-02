@@ -620,12 +620,21 @@ modelProviderAccountRoutes.post(
       ) {
         return error("Provider account not found", 404);
       }
-      if (!(await store.confirmPending(id, ctx.principal.userId))) {
+      // One batch, so the account never ends up active without the default
+      // it was owed; the default insert sees the account only once it is active.
+      const now = Date.now();
+      const [confirmed] = await ctx.db.batch([
+        store.bindConfirmPending(id, ctx.principal.userId, now),
+        new ProviderUserDefaultStore(ctx.db).bindSetIfMissing(
+          ctx.principal.userId,
+          account.provider,
+          id,
+          now
+        ),
+      ]);
+      if (confirmed.meta.changes === 0) {
         return error("Provider account is not waiting for confirmation", 409);
       }
-      await new ProviderUserDefaultStore(ctx.db)
-        .bindSetIfMissing(ctx.principal.userId, account.provider, id, Date.now())
-        .run();
       return json({ account: await service(env, ctx).get(id) });
     })
 );

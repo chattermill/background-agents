@@ -18,6 +18,12 @@ ARGS = sys.argv[1:]
 GEMINI_DIR = Path(ARGS[ARGS.index("--gemini-dir") + 1])
 CREDENTIAL = GEMINI_DIR / "antigravity-cli" / "antigravity-oauth-token"
 LOG = os.environ.get("FAKE_AGY_LOG")
+# Session ids survive a restart, as agy's conversations do under --gemini-dir.
+SESSIONS = GEMINI_DIR / "fake-sessions.json"
+
+
+def stored_sessions():
+    return json.loads(SESSIONS.read_text()) if SESSIONS.is_file() else []
 
 
 def record(entry):
@@ -159,12 +165,14 @@ def serve():
             if not CREDENTIAL.is_file():
                 send({"id": fid, "error": {"code": -32000, "message": "Authentication required"}})
                 continue
-            sid = f"s{len(sessions) + 1}"
+            known = stored_sessions()
+            sid = f"s{len(known) + 1}"
+            SESSIONS.write_text(json.dumps([*known, sid]))
             sessions[sid] = {"model": "gemini-4-hydrogen"}
             send({"id": fid, "result": {"sessionId": sid}})
         elif method == "session/resume":
             sid = frame["params"]["sessionId"]
-            if sid in sessions or sid == "persisted":
+            if sid in sessions or sid in stored_sessions() or sid == "persisted":
                 sessions.setdefault(sid, {"model": "gemini-4-hydrogen"})
                 send({"id": fid, "result": {"sessionId": sid}})
             else:

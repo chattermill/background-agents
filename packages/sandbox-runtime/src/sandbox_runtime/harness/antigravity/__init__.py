@@ -64,7 +64,13 @@ SIGN_IN_PROMPT = (
     "2. Approve access, then copy the code the Antigravity page shows.\n"
     "3. Paste the code here as your next message.\n\n"
     "Your request runs as soon as you are signed in. The sign-in is saved to your "
-    "account, so later Antigravity sessions start without asking."
+    "account. Confirm it under Settings > Accounts, and later Antigravity sessions "
+    "start without asking."
+)
+CREDENTIAL_UNAVAILABLE = "Antigravity could not load your Google sign-in right now; retry shortly"
+CONTEXT_LOST_NOTICE = (
+    "The Antigravity process restarted and could not reopen this conversation, "
+    "so this reply starts without the earlier context.\n\n"
 )
 
 
@@ -74,6 +80,15 @@ class _InactivityTimeout(Exception):
 
 class _SignInRequired(Exception):
     """No usable credential: the turn must run the in-session sign-in."""
+
+
+class CredentialUnavailable(RuntimeError):
+    """The control plane could not issue the saved sign-in for now.
+
+    Deliberately not a ``HarnessStartError``: at startup the supervisor restarts
+    the bridge and the fetch is tried again; during a turn the turn fails with
+    a retry hint.
+    """
 
 
 @dataclass(frozen=True)
@@ -113,6 +128,9 @@ class AntigravityHarness:
         self._lock = asyncio.Lock()
         self._turn_lock = asyncio.Lock()
         self.session_id: str | None = None
+        # The ACP connection ``session_id`` is attached to; a replacement
+        # connection must resume the session before prompting it.
+        self._session_client: AcpClient | None = None
         self._applied: dict[str, str] = {}
         self._turn_active = False
         self._signin: AgySignIn | None = None
@@ -200,9 +218,8 @@ class AntigravityHarness:
             self.log.warn("antigravity.credential.denied")
             raise _SignInRequired from None
         except RuntimeCredentialUnavailable as error:
-            raise HarnessStartError(
-                "Antigravity could not load your Google sign-in right now; retry shortly"
-            ) from error
+            self.log.warn("antigravity.credential.unavailable")
+            raise CredentialUnavailable(CREDENTIAL_UNAVAILABLE) from error
         _write_private(path, credential.secret)
 
     async def _server_request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -236,19 +253,24 @@ class AntigravityHarness:
                 await self._open_locked()
             except _SignInRequired:
                 return False
-            assert self._client is not None
-            try:
-                result = await self._client.request(
-                    "session/resume", {"sessionId": persisted_id, **self._session_params()}
-                )
-            except AcpRpcError:
-                self.log.warn("antigravity.session.history_unavailable")
-                return False
-            if result.get("sessionId", persisted_id) != persisted_id:
-                return False
-            self.session_id = persisted_id
-            self._applied = {}
-            return True
+            return await self._resume_locked(persisted_id)
+
+    async def _resume_locked(self, persisted_id: str) -> bool:
+        """Attach ``persisted_id`` on the current connection; False if agy no longer has it."""
+        assert self._client is not None
+        try:
+            result = await self._client.request(
+                "session/resume", {"sessionId": persisted_id, **self._session_params()}
+            )
+        except AcpRpcError:
+            self.log.warn("antigravity.session.history_unavailable")
+            return False
+        if result.get("sessionId", persisted_id) != persisted_id:
+            return False
+        self.session_id = persisted_id
+        self._session_client = self._client
+        self._applied = {}
+        return True
 
     async def create_session(self) -> None:
         async with self._lock:
@@ -265,6 +287,7 @@ class AntigravityHarness:
         assert self._client is not None
         result = await self._client.request("session/new", self._session_params())
         self.session_id = result["sessionId"]
+        self._session_client = self._client
         self._applied = {}
 
     def _model(self, selected: str | None) -> str:
@@ -287,8 +310,10 @@ class AntigravityHarness:
             else self.limits.prompt_max_duration_seconds
         )
         deadline = asyncio.get_running_loop().time() + max(0, duration)
+        turn_deadline = asyncio.timeout_at(deadline)
+        context_lost = False
         try:
-            async with asyncio.timeout_at(deadline):
+            async with turn_deadline:
                 if self._signin is not None and self._signin.waiting:
                     next_prompt = await self._continue_sign_in(prompt, events, emit)
                     if next_prompt is None:
@@ -303,6 +328,11 @@ class AntigravityHarness:
                     except _SignInRequired:
                         await self._start_sign_in(prompt, events, emit, started=started)
                         return TurnOutcome.ok()
+                    if self.session_id and self._session_client is not self._client:
+                        # The connection was replaced since the session last ran.
+                        if not await self._resume_locked(self.session_id):
+                            context_lost = True
+                            self.session_id = None
                     if not self.session_id:
                         await self._new_session_locked()
                 assert self._client is not None and self.session_id is not None
@@ -312,12 +342,17 @@ class AntigravityHarness:
                     return refusal
                 if not started:
                     await emit(events.start())
+                if context_lost:
+                    for event in events.append_notice(CONTEXT_LOST_NOTICE):
+                        await emit(event)
                 return await self._prompt(prompt, events, emit, deadline)
         except asyncio.CancelledError:
             if not await asyncio.shield(self.stop_execution(STOP_TIMEOUT_SECONDS)):
                 self.log.error("antigravity.turn.cancel_containment_unconfirmed")
             raise
         except SignInError as error:
+            return TurnOutcome.failed(str(error))
+        except CredentialUnavailable as error:
             return TurnOutcome.failed(str(error))
         except _InactivityTimeout:
             seconds = self.limits.inactivity_timeout_seconds
@@ -330,10 +365,17 @@ class AntigravityHarness:
             )
         except (AcpTransportError, TimeoutError, OSError, KeyError, TypeError, ValueError):
             stopped = await self.stop_execution(STOP_TIMEOUT_SECONDS)
+            if not stopped:
+                return TurnOutcome.failed("Antigravity process containment could not be confirmed")
+            # The prompt RPC's own timeout never ends before the turn's deadline,
+            # so either expiring means the turn ran out of time.
+            if turn_deadline.expired() or asyncio.get_running_loop().time() >= deadline:
+                self.log.error("antigravity.turn.deadline_exceeded", timeout_s=duration)
+                return TurnOutcome.failed(
+                    f"Antigravity did not finish within the turn's {duration:g}s time limit."
+                )
             return TurnOutcome.failed(
                 "Antigravity transport failed; retry to resume the conversation"
-                if stopped
-                else "Antigravity process containment could not be confirmed"
             )
         except (AcpRpcError, HarnessStartError) as error:
             stopped = await self.stop_execution(STOP_TIMEOUT_SECONDS)
@@ -386,6 +428,7 @@ class AntigravityHarness:
         )
         remaining = deadline - asyncio.get_running_loop().time()
         self._turn_active = True
+        notification: asyncio.Future[Any] | None = None
         request = asyncio.create_task(
             client.request(
                 "session/prompt",
@@ -422,9 +465,10 @@ class AntigravityHarness:
             result = request.result()
         finally:
             self._turn_active = False
-            if not request.done():
-                request.cancel()
-                await asyncio.gather(request, return_exceptions=True)
+            for task in (request, notification):
+                if task is not None and not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
         for event in events.finish(result):
             await emit(event)
         reason = result.get("stopReason")
@@ -553,16 +597,30 @@ class AntigravityHarness:
         return False
 
     async def stop_execution(self, timeout_seconds: float) -> bool:
+        """Stop agy and any pending sign-in; True only when both are confirmed stopped.
+
+        A stopped sign-in also drops the request it was holding, so a later
+        code never runs a request the owner cancelled.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max(0.0, timeout_seconds)
+        signin, self._signin = self._signin, None
+        self._signin_url = None
+        self._stashed = None
+        signin_stopped = True
+        if signin is not None:
+            signin_stopped = await signin.stop(timeout_seconds=timeout_seconds)
+            if not signin_stopped:
+                self.log.error("antigravity.signin.containment_unconfirmed")
         client = self._client
         if client is None:
-            return True
-        stopped = await client.close(timeout_seconds=timeout_seconds)
+            return signin_stopped
+        stopped = await client.close(timeout_seconds=max(0.0, deadline - loop.time()))
         if stopped and self._client is client:
             self._client = None
-        return stopped
+        return stopped and signin_stopped
 
     async def close(self) -> None:
-        await self._stop_sign_in()
         if not await self.stop_execution(STOP_TIMEOUT_SECONDS):
             raise RuntimeError("Antigravity process containment could not be confirmed")
 

@@ -101,3 +101,18 @@ async def test_store_puts_the_secret_for_the_session_owner():
 async def test_store_reports_refusals_and_outages(status, error):
     with pytest.raises(error):
         await _client(lambda _request: httpx.Response(status)).store("google", "{}")
+
+
+def test_stager_imports_first_in_a_fresh_interpreter():
+    # The entrypoint imports the stager before the harness package; a
+    # module-level harness import there is circular and fails the boot.
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-c", "import sandbox_runtime.antigravity_stager"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

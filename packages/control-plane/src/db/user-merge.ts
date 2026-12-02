@@ -144,8 +144,11 @@ export const USER_MERGE_COUNT_KEYS = [
   "roleAssignmentsRemoved",
   "providerAccountAuthorizationsRepointed",
   "providerAccountAuthorizationAttemptsRepointed",
+  "providerAccountLabelsDisambiguated",
   "providerAccountsCreatedRepointed",
   "providerAccountsUpdatedRepointed",
+  "providerAccountUserDefaultsDeduped",
+  "providerAccountUserDefaultsRepointed",
   "providerAccountDefaultsCreatedRepointed",
   "providerAccountDefaultsUpdatedRepointed",
   "skillsCreatedRepointed",
@@ -242,6 +245,42 @@ function dedupeThenRepoint(options: {
     },
   ];
 }
+
+/**
+ * A personal (Google) account is unique per owner and label among live
+ * accounts. When both users hold a live one with the same label, the loser's
+ * is relabelled before ownership moves, so the repoint cannot violate
+ * `idx_model_provider_accounts_personal_label`. Its credential, status and
+ * session bindings are untouched; the owner can remove whichever they no
+ * longer want.
+ */
+const PERSONAL_ACCOUNT_LABEL_COLLISION = `provider = 'google' AND archived_at IS NULL
+  AND EXISTS (
+    SELECT 1 FROM model_provider_accounts AS survivor_account
+    WHERE survivor_account.created_by = ?
+      AND survivor_account.provider = model_provider_accounts.provider
+      AND survivor_account.display_name = model_provider_accounts.display_name
+      AND survivor_account.archived_at IS NULL
+  )`;
+
+const PERSONAL_ACCOUNT_LABEL_OPERATION: MergeOperation = {
+  key: "providerAccountLabelsDisambiguated",
+  execute: (db, survivorId, loserId, gate) =>
+    db
+      .prepare(
+        `UPDATE model_provider_accounts
+         SET display_name = display_name || ' (merged ' || substr(id, 1, 8) || ')'
+         WHERE created_by = ? AND ${PERSONAL_ACCOUNT_LABEL_COLLISION} AND ${gate.sql}`
+      )
+      .bind(loserId, survivorId, ...gate.values),
+  preview: (db, survivorId, loserId) =>
+    db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM model_provider_accounts
+         WHERE created_by = ? AND ${PERSONAL_ACCOUNT_LABEL_COLLISION}`
+      )
+      .bind(loserId, survivorId),
+};
 
 const BEFORE_SKILL_PROFILE_OPERATIONS = [
   ...dedupeThenRepoint({
@@ -345,8 +384,20 @@ const FINAL_REPOINT_OPERATIONS = [
     "providerAccountAuthorizationAttemptsRepointed",
     "model_provider_account_authorization_attempts"
   ),
+  PERSONAL_ACCOUNT_LABEL_OPERATION,
   regularRepoint("providerAccountsCreatedRepointed", "model_provider_accounts", "created_by"),
   regularRepoint("providerAccountsUpdatedRepointed", "model_provider_accounts", "updated_by"),
+  // The survivor's own default per provider wins; the loser's moves otherwise.
+  ...dedupeThenRepoint({
+    dedupeKey: "providerAccountUserDefaultsDeduped",
+    repointKey: "providerAccountUserDefaultsRepointed",
+    table: "model_provider_account_user_defaults",
+    collision: `EXISTS (
+      SELECT 1 FROM model_provider_account_user_defaults AS survivor_default
+      WHERE survivor_default.user_id = ?
+        AND survivor_default.provider = model_provider_account_user_defaults.provider
+    )`,
+  }),
   regularRepoint(
     "providerAccountDefaultsCreatedRepointed",
     "model_provider_account_defaults",

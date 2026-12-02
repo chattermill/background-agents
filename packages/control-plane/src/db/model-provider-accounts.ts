@@ -120,8 +120,12 @@ export class ModelProviderAccountStore {
    * and is no longer tied to that session. Only the account's creator can
    * confirm it, and only while it is still waiting.
    */
-  async confirmPending(id: string, ownerUserId: string, now = Date.now()): Promise<boolean> {
-    const result = await this.db
+  /**
+   * Activates an account a session sign-in saved, for its owner only. Run it in
+   * the same batch as any write that depends on the account being active.
+   */
+  bindConfirmPending(id: string, ownerUserId: string, now = Date.now()): SqlStatement {
+    return this.db
       .prepare(
         `UPDATE model_provider_accounts
          SET status = 'active', pending_confirmation_session_id = NULL, updated_by = ?,
@@ -129,9 +133,7 @@ export class ModelProviderAccountStore {
          WHERE id = ? AND created_by = ? AND archived_at IS NULL
            AND status = 'disabled' AND pending_confirmation_session_id IS NOT NULL`
       )
-      .bind(ownerUserId, now, id, ownerUserId)
-      .run();
-    return result.meta.changes > 0;
+      .bind(ownerUserId, now, id, ownerUserId);
   }
 
   async getById(id: string): Promise<ModelProviderAccount | null> {

@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .constants import ANTIGRAVITY_HARNESS_FILE_PATH
-from .harness.antigravity.env import skills_dir
 from .harness_stager import BUNDLED_SKILLS_PATH, HarnessHandoff, HarnessStager
 
 if TYPE_CHECKING:
@@ -65,6 +64,10 @@ class AntigravityStager(HarnessStager):
 
     @property
     def skills_dir(self) -> Path:
+        # Imported here: the harness package imports this module's handoff
+        # class, so a module-level import is circular when this module loads first.
+        from .harness.antigravity.env import skills_dir
+
         return skills_dir(self.config_dir)
 
     def _prepare_config_dir(self) -> None:

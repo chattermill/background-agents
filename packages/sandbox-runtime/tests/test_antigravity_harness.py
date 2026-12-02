@@ -15,8 +15,14 @@ import pytest
 from sandbox_runtime.credentials.provider_credential_client import (
     RuntimeCredential,
     RuntimeCredentialDenied,
+    RuntimeCredentialUnavailable,
 )
-from sandbox_runtime.harness.antigravity import AntigravityHarness, AntigravityHarnessConfig
+from sandbox_runtime.harness.antigravity import (
+    CONTEXT_LOST_NOTICE,
+    AntigravityHarness,
+    AntigravityHarnessConfig,
+    CredentialUnavailable,
+)
 from sandbox_runtime.harness.antigravity.client import AcpClient
 from sandbox_runtime.harness.antigravity.env import (
     clean_agy_env,
@@ -34,8 +40,9 @@ SECRET = json.dumps({"token": {"refresh_token": "stored"}, "id_token_email": "us
 
 
 class FakeCredentials:
-    def __init__(self, *, deny: bool = False) -> None:
+    def __init__(self, *, deny: bool = False, unavailable: bool = False) -> None:
         self.deny = deny
+        self.unavailable = unavailable
         self.fetched: list[str] = []
         self.stored: list[tuple[str, str]] = []
 
@@ -43,6 +50,8 @@ class FakeCredentials:
         self.fetched.append(provider)
         if self.deny:
             raise RuntimeCredentialDenied("removed")
+        if self.unavailable:
+            raise RuntimeCredentialUnavailable("HTTP 503")
         return RuntimeCredential(
             kind="stored_provider_secret", secret=SECRET, credential_version=1, expires_at=None
         )
@@ -171,6 +180,7 @@ async def test_first_session_signs_in_then_runs_the_stashed_request(tmp_path, ag
         prompt = _text(first_events)
         assert "https://accounts.google.com/o/oauth2/auth?client_id=fake&state=abc" in prompt
         assert "Paste the code here" in prompt
+        assert "Confirm it under Settings > Accounts" in prompt
         assert first_events[-1]["type"] == "step_finish"
         assert credentials.fetched == []
 
@@ -407,3 +417,143 @@ async def test_refused_save_still_runs_the_request_and_says_why(tmp_path, agy):
         "Remove it under Settings > Accounts, then sign in again." in reply
     )
     assert reply.endswith("Hello from gemini-4-hydrogen")
+
+
+async def test_unavailable_credential_stays_retryable(tmp_path, agy):
+    harness = _harness(tmp_path, agy, credentials=FakeCredentials(unavailable=True))
+    try:
+        # Not a HarnessStartError: the supervisor restarts the bridge and retries.
+        with pytest.raises(CredentialUnavailable) as raised:
+            await harness.open()
+        assert not isinstance(raised.value, HarnessStartError)
+        outcome, _ = await _run(harness, "hello")
+    finally:
+        await harness.close()
+    assert not outcome.success
+    assert (
+        outcome.error == "Antigravity could not load your Google sign-in right now; retry shortly"
+    )
+
+
+async def test_replaced_connection_resumes_the_session_before_prompting(tmp_path, agy, frames):
+    harness = _harness(tmp_path, agy)
+    try:
+        first, _ = await _run(harness, "hello", "m1")
+        assert first.success and harness.session_id == "s1"
+        assert await harness.stop_execution(5)
+        second, events = await _run(harness, "again", "m2")
+    finally:
+        await harness.close()
+    assert second.success
+    assert _text(events) == "Hello from gemini-4-hydrogen"
+    sent = [frame for frame in frames() if frame["method"]]
+    after_restart = sent[[frame["method"] for frame in sent].index("session/prompt") + 1 :]
+    methods = [frame["method"] for frame in after_restart]
+    assert methods.index("session/resume") < methods.index("session/prompt")
+    assert "session/new" not in methods
+    prompt = next(frame for frame in after_restart if frame["method"] == "session/prompt")
+    assert prompt["params"]["sessionId"] == "s1"
+
+
+async def test_replaced_connection_that_cannot_resume_starts_over_and_says_so(tmp_path, agy):
+    harness = _harness(tmp_path, agy)
+    try:
+        await _run(harness, "hello", "m1")
+        assert await harness.stop_execution(5)
+        (tmp_path / "state" / "fake-sessions.json").unlink()
+        outcome, events = await _run(harness, "again", "m2")
+    finally:
+        await harness.close()
+    assert outcome.success
+    assert _text(events) == CONTEXT_LOST_NOTICE + "Hello from gemini-4-hydrogen"
+
+
+async def test_exhausted_turn_budget_is_reported_as_a_timeout(tmp_path, agy):
+    harness = _harness(tmp_path, agy)
+    try:
+        outcome, _ = await _run(harness, "slow work", max_duration_seconds=0.5)
+    finally:
+        await harness.close()
+    assert not outcome.success
+    assert outcome.error == "Antigravity did not finish within the turn's 0.5s time limit."
+
+
+async def test_cancelled_turn_leaves_no_notification_reader_behind(tmp_path, agy):
+    harness = _harness(tmp_path, agy)
+    try:
+        turn = asyncio.create_task(_run(harness, "slow work"))
+        for _ in range(100):
+            if harness._turn_active:
+                break
+            await asyncio.sleep(0.02)
+        turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+        leftover = [
+            task
+            for task in asyncio.all_tasks()
+            if "next_notification" in repr(task.get_coro()) and not task.done()
+        ]
+        assert leftover == []
+    finally:
+        await harness.close()
+
+
+async def test_stopping_during_sign_in_reaps_the_login_and_drops_the_request(tmp_path, agy):
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        await _run(harness, "original request", "m1")
+        signin = harness._signin
+        assert signin is not None and signin.waiting
+        process = signin._process
+        assert await harness.stop_execution(5)
+        assert process.returncode is not None
+        assert harness._signin is None and harness._stashed is None
+        # The cancelled request never runs: the next message starts a new sign-in.
+        outcome, events = await _run(harness, "4/0AfakeAuthorizationCode123", "m2")
+    finally:
+        await harness.close()
+    assert outcome.success
+    assert "Open this link" in _text(events)
+
+
+async def test_cancelling_a_sign_in_turn_clears_the_pending_sign_in(tmp_path, agy):
+    harness = _harness(tmp_path, agy, managed=False)
+    reached = asyncio.Event()
+
+    async def emit(event):
+        if event["type"] == "token" and "Open this link" in event["content"]:
+            reached.set()
+            await asyncio.sleep(60)
+
+    try:
+        turn = asyncio.create_task(harness.run_prompt(HarnessPrompt("m1", "request"), emit))
+        await asyncio.wait_for(reached.wait(), 10)
+        process = harness._signin._process
+        turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+        assert process.returncode is not None
+        assert harness._signin is None and harness._stashed is None
+    finally:
+        await harness.close()
+
+
+def test_sparse_tool_updates_keep_status_and_output():
+    events = AcpTurnEvents("m1", "gemini-4-hydrogen")
+    call = {"toolCallId": "c1", "name": "run_command", "kind": "execute", "rawInput": {}}
+    text = [{"type": "content", "content": {"type": "text", "text": "hi"}}]
+    events.accept({"sessionUpdate": "tool_call", "status": "in_progress", **call, "content": text})
+    [done] = events.accept(
+        {"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"}
+    )
+    assert done["status"] == "completed" and done["output"] == "hi"
+    [later] = events.accept(
+        {"sessionUpdate": "tool_call_update", "toolCallId": "c1", "content": text}
+    )
+    assert later["status"] == "completed"
+    replaced = [{"type": "content", "content": {"type": "text", "text": "bye"}}]
+    [changed] = events.accept(
+        {"sessionUpdate": "tool_call_update", "toolCallId": "c1", "content": replaced}
+    )
+    assert changed["output"] == "bye"

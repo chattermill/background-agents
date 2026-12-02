@@ -786,7 +786,7 @@ describe("ProviderAccountsSettings personal Google accounts", () => {
       },
     ];
     // A member: reads accounts and manages only their own personal ones.
-    allowedPermissions = new Set(["provider_accounts.read"]);
+    allowedPermissions = new Set(["provider_accounts.read", "provider_accounts.manage_own"]);
     legacyCredentialsResult = { loading: false, legacyKeys: [] };
   });
 
@@ -835,5 +835,19 @@ describe("ProviderAccountsSettings personal Google accounts", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(confirmAccount).toHaveBeenCalledWith(secondGoogleAccount.id));
     expect(toast.success).toHaveBeenCalledWith("Account confirmed");
+  });
+
+  it("hides account actions from a caller who cannot manage their own accounts", () => {
+    allowedPermissions = new Set(["provider_accounts.read"]);
+    accountsResult = [
+      googleAccount,
+      { ...secondGoogleAccount, status: "disabled", pendingConfirmation: true },
+    ];
+    render(<ProviderAccountsSettings />);
+    const card = screen.getByRole("region", { name: "Google AI accounts" });
+    expect(card).toHaveTextContent("Needs confirmation");
+    for (const name of ["Confirm", "Make default", "Remove"]) {
+      expect(within(card).queryByRole("button", { name })).not.toBeInTheDocument();
+    }
   });
 });

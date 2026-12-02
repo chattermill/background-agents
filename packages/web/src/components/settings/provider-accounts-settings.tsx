@@ -137,6 +137,7 @@ function PersonalProviderCard({
   accounts,
   defaultAccountId,
   saving,
+  canManageOwn,
   onMakeDefault,
   onConfirm,
   onRemove,
@@ -146,6 +147,8 @@ function PersonalProviderCard({
   accounts: ModelProviderAccount[];
   defaultAccountId: string | undefined;
   saving: boolean;
+  /** Confirm, Make default and Remove all need `provider_accounts.manage_own`. */
+  canManageOwn: boolean;
   onMakeDefault: (account: ModelProviderAccount) => void;
   onConfirm: (account: ModelProviderAccount) => void;
   onRemove: (account: ModelProviderAccount) => void;
@@ -199,32 +202,34 @@ function PersonalProviderCard({
                     </p>
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {account.pendingConfirmation && (
-                    <Button size="xs" disabled={saving} onClick={() => onConfirm(account)}>
-                      Confirm
-                    </Button>
-                  )}
-                  {account.status === "active" && !isDefault && (
+                {canManageOwn && (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {account.pendingConfirmation && (
+                      <Button size="xs" disabled={saving} onClick={() => onConfirm(account)}>
+                        Confirm
+                      </Button>
+                    )}
+                    {account.status === "active" && !isDefault && (
+                      <Button
+                        size="xs"
+                        variant="subtle"
+                        disabled={saving}
+                        onClick={() => onMakeDefault(account)}
+                      >
+                        Make default
+                      </Button>
+                    )}
                     <Button
                       size="xs"
                       variant="subtle"
+                      className="text-destructive"
                       disabled={saving}
-                      onClick={() => onMakeDefault(account)}
+                      onClick={() => onRemove(account)}
                     >
-                      Make default
+                      Remove
                     </Button>
-                  )}
-                  <Button
-                    size="xs"
-                    variant="subtle"
-                    className="text-destructive"
-                    disabled={saving}
-                    onClick={() => onRemove(account)}
-                  >
-                    Remove
-                  </Button>
-                </div>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -332,6 +337,7 @@ function LegacyReconnectForm({
 export function ProviderAccountsSettings() {
   const { hasPermission } = useCurrentUserAuthorization();
   const canManage = hasPermission("provider_accounts.manage");
+  const canManageOwn = hasPermission("provider_accounts.manage_own");
   const { providers, accounts, defaults, loading, error, refresh } = useProviderAccounts();
   const legacyCredentials = useLegacyProviderCredentials();
   const [connection, setConnection] = useState<Connection | null>(null);
@@ -690,6 +696,7 @@ export function ProviderAccountsSettings() {
                 defaults.find((item) => item.provider === provider.provider)?.providerAccountId
               }
               saving={saving}
+              canManageOwn={canManageOwn}
               onMakeDefault={(account) =>
                 void run(
                   () => setProviderAccountDefault(account.provider, account.id, "provider_account"),
@@ -854,7 +861,9 @@ export function ProviderAccountsSettings() {
       )}
 
       <AlertDialog
-        open={!!confirm && (canManage || isPersonalProvider(confirm.account.provider))}
+        open={
+          !!confirm && (isPersonalProvider(confirm.account.provider) ? canManageOwn : canManage)
+        }
         onOpenChange={(open) => !open && setConfirm(null)}
       >
         <AlertDialogContent>
