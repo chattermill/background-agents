@@ -105,12 +105,12 @@ A Google account is one person's Google AI subscription (Free, Pro, or Ultra), u
 | Permission to manage   | `provider_accounts.manage`                         | `provider_accounts.manage_own` (Members and above; never granted to personal access tokens), for your own accounts |
 | Automated sessions     | Follow the provider's **Automated authentication** | Use the owner's default; refused when the owner has none                                                           |
 
-The Google card in Settings › Accounts lists your own Google accounts, with **Make default** and **Remove**. In place of a connect button it reads: "Sign in from an Antigravity session: start a session on the Antigravity harness and follow the sign-in link."
+The Google card in Settings › Accounts lists your own Google accounts, with **Make default**, **Clear default** and **Remove**. In place of a connect button it reads: "Sign in from an Antigravity session: start a session on the Antigravity harness and follow the sign-in link."
 
 - An account saved from a session is marked **Needs confirmation** until you click **Confirm**. Until then only the session that signed in can use it. Confirm it only if you signed in yourself, and remove it otherwise: the sandbox can send anything, but only your browser can confirm.
 
 - A session can only add an account, never replace or reactivate one. If a saved sign-in stops working, remove the account here, then sign in again from a new Antigravity session. While an account with the same Google address is connected, a new sign-in works for its own session, but its credential is not saved and the existing account is left as it is.
-- A sign-in with a different Google address adds a second account and leaves your default unchanged.
+- A session uses your default Google account and only asks you to sign in when you have no default. To add a second account, or to sign in again to one that isn't your default, choose **Clear default** first, then start an Antigravity session.
 - The Google address is a label within your own accounts, not an identity: another user signing in with the same address gets a separate account of their own.
 - **Verify** is not offered: OpenInspect never calls Google with the stored credential. The Antigravity CLI refreshes its own access tokens.
 

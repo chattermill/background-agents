@@ -12,6 +12,7 @@ import {
 } from "@open-inspect/shared/types/provider-accounts";
 import {
   archiveProviderAccount,
+  clearPersonalProviderAccountDefault,
   confirmPersonalProviderAccount,
   connectProviderAccount,
   reconnectProviderAccount,
@@ -139,6 +140,7 @@ function PersonalProviderCard({
   saving,
   canManageOwn,
   onMakeDefault,
+  onClearDefault,
   onConfirm,
   onRemove,
 }: {
@@ -147,9 +149,11 @@ function PersonalProviderCard({
   accounts: ModelProviderAccount[];
   defaultAccountId: string | undefined;
   saving: boolean;
-  /** Confirm, Make default and Remove all need `provider_accounts.manage_own`. */
+  /** Confirm, Make default, Clear default and Remove all need `provider_accounts.manage_own`. */
   canManageOwn: boolean;
   onMakeDefault: (account: ModelProviderAccount) => void;
+  /** With no default, the next session signs in, which adds or re-adds an account. */
+  onClearDefault: () => void;
   onConfirm: (account: ModelProviderAccount) => void;
   onRemove: (account: ModelProviderAccount) => void;
 }) {
@@ -217,6 +221,11 @@ function PersonalProviderCard({
                         onClick={() => onMakeDefault(account)}
                       >
                         Make default
+                      </Button>
+                    )}
+                    {isDefault && (
+                      <Button size="xs" variant="subtle" disabled={saving} onClick={onClearDefault}>
+                        Clear default
                       </Button>
                     )}
                     <Button
@@ -701,6 +710,12 @@ export function ProviderAccountsSettings() {
                 void run(
                   () => setProviderAccountDefault(account.provider, account.id, "provider_account"),
                   "Default updated"
+                )
+              }
+              onClearDefault={() =>
+                void run(
+                  () => clearPersonalProviderAccountDefault(provider.provider),
+                  "Default cleared"
                 )
               }
               onConfirm={(account) =>

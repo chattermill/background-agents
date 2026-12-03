@@ -25,6 +25,7 @@ const refresh = vi.fn();
 const runAction = vi.fn();
 const archiveAccount = vi.fn();
 const confirmAccount = vi.fn();
+const clearPersonalDefault = vi.fn();
 const setDefault = vi.fn();
 const startAuthorization = vi.fn();
 const pollAuthorization = vi.fn();
@@ -97,6 +98,7 @@ vi.mock("@/hooks/use-provider-accounts", () => ({
   runProviderAccountAction: (...args: unknown[]) => runAction(...args),
   archiveProviderAccount: (...args: unknown[]) => archiveAccount(...args),
   confirmPersonalProviderAccount: (...args: unknown[]) => confirmAccount(...args),
+  clearPersonalProviderAccountDefault: (...args: unknown[]) => clearPersonalDefault(...args),
   connectProviderAccount: (...args: unknown[]) => connectAccount(...args),
   reconnectProviderAccount: (...args: unknown[]) => reconnectAccount(...args),
   renameProviderAccount: vi.fn(),
@@ -772,6 +774,7 @@ describe("ProviderAccountsSettings personal Google accounts", () => {
     setDefault.mockResolvedValue(undefined);
     archiveAccount.mockResolvedValue(undefined);
     confirmAccount.mockResolvedValue(undefined);
+    clearPersonalDefault.mockResolvedValue(undefined);
     providers.push(google);
     accountsResult = [googleAccount, secondGoogleAccount];
     defaultsResult = [
@@ -820,6 +823,14 @@ describe("ProviderAccountsSettings personal Google accounts", () => {
     await waitFor(() => expect(archiveAccount).toHaveBeenCalledWith(googleAccount.id, "google"));
   });
 
+  it("lets the owner clear their default so the next session signs in", async () => {
+    render(<ProviderAccountsSettings />);
+    // Only the default account offers it.
+    fireEvent.click(screen.getByRole("button", { name: "Clear default" }));
+    await waitFor(() => expect(clearPersonalDefault).toHaveBeenCalledWith("google"));
+    expect(toast.success).toHaveBeenCalledWith("Default cleared");
+  });
+
   it("asks the owner to confirm an account a session sign-in saved", async () => {
     accountsResult = [
       googleAccount,
@@ -846,7 +857,7 @@ describe("ProviderAccountsSettings personal Google accounts", () => {
     render(<ProviderAccountsSettings />);
     const card = screen.getByRole("region", { name: "Google AI accounts" });
     expect(card).toHaveTextContent("Needs confirmation");
-    for (const name of ["Confirm", "Make default", "Remove"]) {
+    for (const name of ["Confirm", "Make default", "Clear default", "Remove"]) {
       expect(within(card).queryByRole("button", { name })).not.toBeInTheDocument();
     }
   });

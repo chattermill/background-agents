@@ -304,6 +304,13 @@ export async function archiveProviderAccount(id: string, provider?: Subscription
   return requestProviderResourceWithoutContent(`${base}/${id}`, { method: "DELETE" });
 }
 
+/** Stop using a personal account by default, so the next session signs in again. */
+export async function clearPersonalProviderAccountDefault(provider: SubscriptionProviderId) {
+  return requestProviderResourceWithoutContent(`${PERSONAL_DEFAULTS_KEY}/${provider}`, {
+    method: "DELETE",
+  });
+}
+
 export async function setProviderAccountDefault(
   provider: SubscriptionProviderId,
   providerAccountId: string,
