@@ -51,6 +51,11 @@ def launch_arguments(gemini_dir: Path) -> tuple[str, ...]:
 
     The sandbox is the permission boundary, as for the other harnesses, so
     agy runs without interactive tool approval.
+
+    No ``--process-per-session``: Google's ACP page calls it required for HTTP
+    MCP servers the client configures, but agy 1.5.23 connected to and called a
+    client-configured HTTP MCP server without it. The flag moves each session
+    into its own worker process, so adopt it only with a test against agy.
     """
     return (
         "acp",
