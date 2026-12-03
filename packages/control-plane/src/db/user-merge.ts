@@ -263,13 +263,19 @@ const PERSONAL_ACCOUNT_LABEL_COLLISION = `provider = 'google' AND archived_at IS
       AND survivor_account.archived_at IS NULL
   )`;
 
+/** `model_provider_accounts.display_name` is CHECKed to at most this many characters. */
+const ACCOUNT_LABEL_MAX_LENGTH = 100;
+/** ` (merged ` + the first 8 characters of the account id + `)`. */
+const MERGED_LABEL_SUFFIX_LENGTH = 18;
+
 const PERSONAL_ACCOUNT_LABEL_OPERATION: MergeOperation = {
   key: "providerAccountLabelsDisambiguated",
   execute: (db, survivorId, loserId, gate) =>
     db
       .prepare(
         `UPDATE model_provider_accounts
-         SET display_name = display_name || ' (merged ' || substr(id, 1, 8) || ')'
+         SET display_name = substr(display_name, 1, ${ACCOUNT_LABEL_MAX_LENGTH - MERGED_LABEL_SUFFIX_LENGTH})
+           || ' (merged ' || substr(id, 1, 8) || ')'
          WHERE created_by = ? AND ${PERSONAL_ACCOUNT_LABEL_COLLISION} AND ${gate.sql}`
       )
       .bind(loserId, survivorId, ...gate.values),

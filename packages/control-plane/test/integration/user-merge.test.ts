@@ -497,6 +497,32 @@ describe("mergeUsers", () => {
     ).toEqual([{ user_id: SURVIVOR, provider_account_id: "survivor-google" }]);
   });
 
+  it("keeps a relabelled Google account within the label length limit", async () => {
+    await insertCanonicalUser({ id: SURVIVOR, email: "person@example.com" });
+    await insertCanonicalUser({ id: LOSER, email: null });
+    const label = `${"a".repeat(90)}@gmail.com`;
+    await env.DB.batch(
+      [
+        ["survivor-google", SURVIVOR],
+        ["loserdup-google", LOSER],
+      ].map(([id, owner]) =>
+        env.DB.prepare(
+          `INSERT INTO model_provider_accounts
+            (id, provider, display_name, status, created_by, updated_by, created_at, updated_at)
+           VALUES (?, 'google', ?, 'active', ?, ?, 1, 1)`
+        ).bind(id, label, owner, owner)
+      )
+    );
+
+    await mergeUsers(env.DB, { survivorId: SURVIVOR, loserId: LOSER });
+
+    const relabelled = await env.DB.prepare(
+      `SELECT display_name FROM model_provider_accounts WHERE id = 'loserdup-google'`
+    ).first<{ display_name: string }>();
+    expect(relabelled?.display_name).toBe(`${label.slice(0, 82)} (merged loserdup)`);
+    expect(relabelled?.display_name).toHaveLength(100);
+  });
+
   it("moves the loser's Google default when the survivor has none", async () => {
     await insertCanonicalUser({ id: SURVIVOR, email: "person@example.com" });
     await insertCanonicalUser({ id: LOSER, email: null });
