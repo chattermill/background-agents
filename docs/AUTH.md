@@ -537,11 +537,12 @@ permission as soon as its owner does, and a suspended owner's tokens are refused
 - Only routes that explicitly accept tokens admit one; other user routes answer
   `403 personal_access_token_not_accepted`. Today they cover what the MCP server's tools need:
   listing sessions and reading their state, events, messages, diffs, and child sessions; creating a
-  session and prompting one; stopping, archiving, unarchiving, and renaming one; reading automations
-  and skills; creating and triggering automations; and importing skills. A session snapshot read
-  with a token never includes sandbox editor, terminal, or tunnel URLs, and sandbox access,
-  deletion, bulk archiving, child session writes, and pull request creation still refuse tokens. A
-  prompt still has the agent act in the sandbox as the session allows.
+  session and prompting one; stopping, archiving, unarchiving, and renaming one; reading
+  automations, skills, and the analytics dashboard; creating and triggering automations; and
+  importing skills. A session snapshot read with a token never includes sandbox editor, terminal, or
+  tunnel URLs, and sandbox access, deletion, bulk archiving, child session writes, and pull request
+  creation still refuse tokens. A prompt still has the agent act in the sandbox as the session
+  allows.
 - A token's `sessions.collaborate` and `sessions.lifecycle` need `sessions.read`, as `skills.manage`
   needs `skills.read`. A `sessions.lifecycle` token is not limited to sessions its owner created: it
   can stop, archive, unarchive, or rename any session its owner can manage, including a teammate's
@@ -625,6 +626,10 @@ tokens, not only `/mcp`.
   only a JSON-RPC 2.0 `tools/call` request with a string or integer id is examined. The client's
   expired tokens are deleted when it is issued a new one, so they never fill the per-user cap; that
   pruning happens only if the new token is issued.
+- **Listing.** Access tokens and the administrators' list of members' tokens mark a token issued
+  through sign-in with the host serving its client's document, as consent names the client, and the
+  token is revoked from either list like any other. Its creation and revocation audit events record
+  the client ID.
 - **Off switches.** OAuth sign-in has its own switch, on by default, independent of MCP clients.
   Turning it off refuses sign-in and every token issued through sign-in, on every route. MCP clients
   sign in with OAuth, so sign-in stays on while MCP clients are on. Turning MCP clients off refuses

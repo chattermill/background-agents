@@ -307,6 +307,7 @@ request-lifetime durability window and makes retries safe across all providers.
 | `/automations/:id/trigger`        | POST   | Fire now → `201 {invocationId, runs}`, `409` at the concurrent run limit |
 | `/automations/:id/invocations`    | GET    | Run history: one entry per firing, with child runs                       |
 | `/automations/:id/runs/:runId`    | GET    | Get one run                                                              |
+| `/automations/:id/stats`          | GET    | Last 30 days: runs, failed, skipped, spend per day, merged PRs           |
 | `/automations/:id/regenerate-key` | POST   | Rotate a webhook automation's API key                                    |
 
 An automation targets repositories (`repositories: [{repoOwner, repoName, baseBranch?}]`) and/or
@@ -383,12 +384,12 @@ the same transaction. See [Sign-In Allowlist](../../docs/AUTH.md#sign-in-allowli
 
 ### Personal Access Tokens
 
-| Endpoint                         | Method | Description                                              |
-| -------------------------------- | ------ | -------------------------------------------------------- |
-| `/personal-access-tokens`        | GET    | The caller's tokens, newest first, without their secrets |
-| `/personal-access-tokens`        | POST   | Issue a token → `201` with the plaintext `token`, once   |
-| `/personal-access-tokens/:id`    | DELETE | Revoke one of the caller's tokens                        |
-| `/personal-access-tokens/policy` | GET    | The workspace token policy's rules                       |
+| Endpoint                         | Method | Description                                                         |
+| -------------------------------- | ------ | ------------------------------------------------------------------- |
+| `/personal-access-tokens`        | GET    | The caller's tokens, newest first, without their secrets            |
+| `/personal-access-tokens`        | POST   | Issue a token → `201` with the plaintext `token`, once              |
+| `/personal-access-tokens/:id`    | DELETE | Revoke one of the caller's tokens                                   |
+| `/personal-access-tokens/policy` | GET    | The policy, less `oauthEnabled`, `oauthClientIds`, and the revision |
 
 These routes accept only a human browser session, so a token can never issue or revoke tokens. An
 issue request names the token, its grant (`permissions`, a list of RBAC permission IDs), and its
@@ -398,8 +399,10 @@ caller currently holds (`403 permission_not_held`) and one tokens may hold at al
 `@open-inspect/shared/types/personal-access-tokens`, which withholds workspace administration). A
 user holds at most 50 tokens (`409 personal_access_token_limit_reached`). Issue and revoke write
 `personal_access_token.created` and `personal_access_token.revoked` audit events in the same
-transaction. Issuing also enforces the workspace token policy
-(`403 personal_access_tokens_disabled`, `400 lifetime_exceeds_policy`,
+transaction. Both token lists (this one and the workspace's below) give each token's
+`oauthClientId`: the client ID of the app it was issued to through OAuth sign-in, or `null` for a
+token issued here; audit events about such a token record it too. Issuing also enforces the
+workspace token policy (`403 personal_access_tokens_disabled`, `400 lifetime_exceeds_policy`,
 `400 permission_not_allowed_by_policy`), and inserts the token only if the policy is still at the
 revision the request was checked against (`409 personal_access_token_policy_changed` otherwise). See
 [Personal access tokens](#personal-access-tokens-1) under the security model for how a token is
@@ -848,6 +851,7 @@ pins this list, so adding to it is a visible change:
 - reading child sessions: `GET /sessions/:id/children` and `/sessions/:id/children/:childId`
 - reading automations: `GET /automations` and `/automations/:id{,/invocations,/runs/:runId}`
 - reading skills: `GET /skills` and `/skills/:id`
+- reading the analytics dashboard: `GET /analytics/dashboard`
 - creating an automation (`POST /automations`) and triggering one (`POST /automations/:id/trigger`)
 - skill import and re-import, with their previews
 - reading one file of a session diff: `GET /sessions/:id/diff/:revisionId/files/:fileId`
