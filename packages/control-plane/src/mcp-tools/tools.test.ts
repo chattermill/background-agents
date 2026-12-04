@@ -16,7 +16,8 @@ import { ControlPlaneError, MISSING_PERMISSION_HINT, type ControlPlaneClient } f
 import { callTool } from "./registration";
 import { PERMISSION_IDS } from "@open-inspect/shared/rbac";
 import { TOOL_READ_SCOPES } from "./permissions";
-import { TOOLS, type ToolDefinition } from "./tools";
+import type { ToolDefinition } from "./definition";
+import { TOOLS } from "./tools";
 import { fakeToolClient as fakeClient } from "./tool-surface.test-support";
 
 function tool(name: string): ToolDefinition {
@@ -262,6 +263,149 @@ describe("create_session", () => {
 
     await expect(tool("create_session").run(client, { prompt: "  \n " })).rejects.toThrow();
     expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe("session web links", () => {
+  const WEB = "https://app.example.com";
+
+  it("create_session returns the web url of the new session", async () => {
+    const { client } = fakeClient(
+      {
+        post: (path) =>
+          path === "/sessions" ? { sessionId: "sess/1" } : { messageId: "msg_1", status: "queued" },
+      },
+      WEB
+    );
+
+    const result = await tool("create_session").run(client, { prompt: "Investigate" });
+
+    expect(result).toEqual({
+      sessionId: "sess/1",
+      url: "https://app.example.com/session/sess%2F1",
+      prompt: { messageId: "msg_1", status: "queued" },
+    });
+  });
+
+  it("create_session omits the url when no web app URL is configured", async () => {
+    const { client } = fakeClient({
+      post: (path) => (path === "/sessions" ? { sessionId: "sess_1" } : { messageId: "msg_1" }),
+    });
+
+    const result = await tool("create_session").run(client, { prompt: "Investigate" });
+
+    expect(result).toEqual({ sessionId: "sess_1", prompt: { messageId: "msg_1" } });
+    expect(JSON.parse(JSON.stringify(result))).not.toHaveProperty("url");
+  });
+
+  it("get_session puts the url on the session, beside the fields the control plane sent", async () => {
+    const { client } = fakeClient(
+      {
+        get: () => ({
+          session: { id: "sess_1", status: "active" },
+          artifacts: [],
+          timeline: { events: [], hasMore: false, cursor: null },
+        }),
+      },
+      WEB
+    );
+
+    const result = await tool("get_session").run(client, { session_id: "sess_1" });
+
+    expect(result).toEqual({
+      session: { id: "sess_1", status: "active", url: "https://app.example.com/session/sess_1" },
+      artifacts: [],
+    });
+  });
+
+  it("list_sessions gives every session its url, and leaves the paging fields alone", async () => {
+    const { client } = fakeClient(
+      { get: () => ({ sessions: [{ id: "a", status: "active" }, { id: "b" }], hasMore: true }) },
+      WEB
+    );
+
+    const result = await tool("list_sessions").run(client, {});
+
+    expect(result).toEqual({
+      sessions: [
+        { id: "a", status: "active", url: "https://app.example.com/session/a" },
+        { id: "b", url: "https://app.example.com/session/b" },
+      ],
+      hasMore: true,
+    });
+  });
+
+  it("list_session_children gives every child its url", async () => {
+    const { client } = fakeClient({ get: () => ({ children: [{ id: "child_1" }] }) }, WEB);
+
+    const result = await tool("list_session_children").run(client, { session_id: "p" });
+
+    expect(result).toEqual({
+      children: [{ id: "child_1", url: "https://app.example.com/session/child_1" }],
+    });
+  });
+
+  it("get_session_child puts the url on the child session", async () => {
+    const { client } = fakeClient(
+      { get: () => ({ session: { id: "child_1" }, hasUnfinishedPrompt: false }) },
+      WEB
+    );
+
+    const result = await tool("get_session_child").run(client, {
+      session_id: "p",
+      child_id: "child_1",
+    });
+
+    expect(result).toEqual({
+      session: { id: "child_1", url: "https://app.example.com/session/child_1" },
+      hasUnfinishedPrompt: false,
+    });
+  });
+
+  it("builds on the configured path, without doubling its trailing slash", async () => {
+    const { client } = fakeClient(
+      { get: () => ({ sessions: [{ id: "a" }] }) },
+      "https://x.test/oi"
+    );
+
+    expect(await tool("list_sessions").run(client, {})).toEqual({
+      sessions: [{ id: "a", url: "https://x.test/oi/session/a" }],
+    });
+  });
+
+  it.each([
+    ["list_sessions", {}, { sessions: [{ id: "a" }], hasMore: false }],
+    ["get_session", { session_id: "a" }, { session: { id: "a" }, artifacts: [] }],
+    ["list_session_children", { session_id: "p" }, { children: [{ id: "a" }] }],
+    ["get_session_child", { session_id: "p", child_id: "a" }, { session: { id: "a" } }],
+  ])(
+    "%s returns the control plane's answer unchanged without a web app URL",
+    async (name, args, answer) => {
+      const { client } = fakeClient({ get: () => structuredClone(answer) });
+
+      expect(await tool(name).run(client, args)).toEqual(answer);
+    }
+  );
+
+  it("passes through an answer that holds no session it can link", async () => {
+    const { client } = fakeClient({ get: () => ({ sessions: [{ title: "no id" }, null] }) }, WEB);
+
+    expect(await tool("list_sessions").run(client, {})).toEqual({
+      sessions: [{ title: "no id" }, null],
+    });
+  });
+
+  it("describes the url on every tool that returns it", () => {
+    for (const name of [
+      "create_session",
+      "list_sessions",
+      "get_session",
+      "list_session_children",
+      "get_session_child",
+    ]) {
+      expect(tool(name).description, name).toMatch(/url/);
+      expect(tool(name).description, name).toMatch(/web app URL is configured/);
+    }
   });
 });
 
@@ -931,15 +1075,21 @@ describe("tool scopes", () => {
     }
   });
 
-  it("asks a read tool for reads only", () => {
+  it("asks a read tool for reads, and for sessions.create only to choose where a session goes", () => {
+    // A discovery tool writes nothing, but it reads teams and models only for creating a session,
+    // and a token reaches them only with sessions.create.
+    const discovery = new Set(["list_session_targets", "list_models"]);
     for (const tool of TOOLS.filter((candidate) => candidate.readOnly)) {
-      expect(tool.scopes.every(isPersonalAccessTokenReadOnlyPermission), tool.name).toBe(true);
+      const writes = tool.scopes.filter((scope) => !isPersonalAccessTokenReadOnlyPermission(scope));
+      expect(writes, tool.name).toEqual(discovery.has(tool.name) ? ["sessions.create"] : []);
     }
   });
 
-  it("lists exactly the read tools' scopes as the reads sign-in asks for", () => {
+  it("lists exactly the scopes of the tools a read-only connection can use as the reads sign-in asks for", () => {
     const reads = new Set<string>(
-      TOOLS.filter((tool) => tool.readOnly).flatMap((tool) => [...tool.scopes])
+      TOOLS.filter(
+        (tool) => tool.readOnly && tool.scopes.every(isPersonalAccessTokenReadOnlyPermission)
+      ).flatMap((tool) => [...tool.scopes])
     );
     expect(TOOL_READ_SCOPES).toEqual(PERMISSION_IDS.filter((permission) => reads.has(permission)));
   });

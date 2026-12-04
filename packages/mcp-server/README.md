@@ -111,16 +111,18 @@ For investigation, a read-only token is the right default.
      -- node /absolute/path/to/packages/mcp-server/dist/index.js
    ```
 
-| Variable                         | Purpose                               |
-| -------------------------------- | ------------------------------------- |
-| `OPEN_INSPECT_CONTROL_PLANE_URL` | Control plane worker URL (`https://`) |
-| `OPEN_INSPECT_TOKEN`             | Personal access token (`oi_pat_…`)    |
+| Variable                         | Purpose                                                                 |
+| -------------------------------- | ----------------------------------------------------------------------- |
+| `OPEN_INSPECT_CONTROL_PLANE_URL` | Control plane worker URL (`https://`)                                   |
+| `OPEN_INSPECT_TOKEN`             | Personal access token (`oi_pat_…`)                                      |
+| `OPEN_INSPECT_WEB_APP_URL`       | Optional. Web app URL, which session links in tool results are built on |
 
-Both are required. The process exits with a message on stderr if either is missing, or if the token
-is not shaped like a personal access token. The URL must be `https://`, because the token travels in
-an `Authorization` header on every request. Plain `http://` is accepted only for a loopback host
-(`localhost`, `127.0.0.1`, `[::1]`). Redirects are refused rather than followed, so a redirect
-cannot send the token anywhere else.
+The first two are required. Without `OPEN_INSPECT_WEB_APP_URL`, tool results carry no session `url`.
+The process exits with a message on stderr if either is missing, or if the token is not shaped like
+a personal access token. The URL must be `https://`, because the token travels in an `Authorization`
+header on every request. Plain `http://` is accepted only for a loopback host (`localhost`,
+`127.0.0.1`, `[::1]`). Redirects are refused rather than followed, so a redirect cannot send the
+token anywhere else.
 
 When a tool fails, its output says why:
 
@@ -139,32 +141,34 @@ check that the command printed something.
 
 Each tool's description states the grant it needs, so the assistant can tell you what is missing.
 
-| Tool                          | Route                                              | Grant                                                      |
-| ----------------------------- | -------------------------------------------------- | ---------------------------------------------------------- |
-| `list_sessions`               | `GET /sessions`                                    | `sessions.read`                                            |
-| `get_session`                 | `GET /sessions/:id`                                | `sessions.read`                                            |
-| `get_session_events`          | `GET /sessions/:id/events`                         | `sessions.read`                                            |
-| `get_session_messages`        | `GET /sessions/:id/messages`                       | `sessions.read`                                            |
-| `get_session_diff`            | `GET /sessions/:id/diff`                           | `sessions.read`                                            |
-| `get_session_diff_file`       | `GET /sessions/:id/diff/:revisionId/files/:fileId` | `sessions.read`                                            |
-| `create_session`              | `POST /sessions`, then its first prompt            | `sessions.create`, `sessions.read`, `sessions.collaborate` |
-| `send_prompt`                 | `POST /sessions/:id/prompt`                        | `sessions.read`, `sessions.collaborate`                    |
-| `stop_session`                | `POST /sessions/:id/stop`                          | `sessions.read`, `sessions.lifecycle`                      |
-| `archive_session`             | `POST /sessions/:id/archive`                       | `sessions.read`, `sessions.lifecycle`                      |
-| `unarchive_session`           | `POST /sessions/:id/unarchive`                     | `sessions.read`, `sessions.lifecycle`                      |
-| `rename_session`              | `PATCH /sessions/:id/title`                        | `sessions.read`, `sessions.lifecycle`                      |
-| `list_session_children`       | `GET /sessions/:id/children`                       | `sessions.read`                                            |
-| `get_session_child`           | `GET /sessions/:id/children/:childId`              | `sessions.read`                                            |
-| `list_automations`            | `GET /automations`                                 | `automations.read`                                         |
-| `list_automation_invocations` | `GET /automations/:id/invocations`                 | `automations.read`                                         |
-| `get_automation_run`          | `GET /automations/:id/runs/:runId`                 | `automations.read`                                         |
-| `create_automation`           | `POST /automations`                                | `automations.create`, `sessions.create`                    |
-| `trigger_automation`          | `POST /automations/:id/trigger`                    | `automations.trigger.own` or `.any`, `sessions.create`     |
-| `list_skills`                 | `GET /skills`                                      | `skills.read`                                              |
-| `import_skill_from_git`       | `POST /skills/import` (+ preview)                  | `skills.read`, `skills.manage`                             |
-| `update_skill_from_git`       | `POST /skills/:id/reimport` (+ …)                  | `skills.read`, `skills.manage`                             |
-| `get_cost_analytics`          | `GET /analytics/dashboard`                         | `analytics.read`                                           |
-| `get_reliability_analytics`   | `GET /analytics/dashboard`                         | `analytics.read`                                           |
+| Tool                          | Route                                              | Grant                                                       |
+| ----------------------------- | -------------------------------------------------- | ----------------------------------------------------------- |
+| `list_sessions`               | `GET /sessions`                                    | `sessions.read`                                             |
+| `get_session`                 | `GET /sessions/:id`                                | `sessions.read`                                             |
+| `get_session_events`          | `GET /sessions/:id/events`                         | `sessions.read`                                             |
+| `get_session_messages`        | `GET /sessions/:id/messages`                       | `sessions.read`                                             |
+| `get_session_diff`            | `GET /sessions/:id/diff`                           | `sessions.read`                                             |
+| `get_session_diff_file`       | `GET /sessions/:id/diff/:revisionId/files/:fileId` | `sessions.read`                                             |
+| `list_session_targets`        | `GET /me/teams`, `/repos`, `/environments`         | `sessions.create`, `repositories.read`, `environments.read` |
+| `list_models`                 | `GET /model-preferences`                           | `sessions.create`                                           |
+| `create_session`              | `POST /sessions`, then its first prompt            | `sessions.create`, `sessions.read`, `sessions.collaborate`  |
+| `send_prompt`                 | `POST /sessions/:id/prompt`                        | `sessions.read`, `sessions.collaborate`                     |
+| `stop_session`                | `POST /sessions/:id/stop`                          | `sessions.read`, `sessions.lifecycle`                       |
+| `archive_session`             | `POST /sessions/:id/archive`                       | `sessions.read`, `sessions.lifecycle`                       |
+| `unarchive_session`           | `POST /sessions/:id/unarchive`                     | `sessions.read`, `sessions.lifecycle`                       |
+| `rename_session`              | `PATCH /sessions/:id/title`                        | `sessions.read`, `sessions.lifecycle`                       |
+| `list_session_children`       | `GET /sessions/:id/children`                       | `sessions.read`                                             |
+| `get_session_child`           | `GET /sessions/:id/children/:childId`              | `sessions.read`                                             |
+| `list_automations`            | `GET /automations`                                 | `automations.read`                                          |
+| `list_automation_invocations` | `GET /automations/:id/invocations`                 | `automations.read`                                          |
+| `get_automation_run`          | `GET /automations/:id/runs/:runId`                 | `automations.read`                                          |
+| `create_automation`           | `POST /automations`                                | `automations.create`, `sessions.create`                     |
+| `trigger_automation`          | `POST /automations/:id/trigger`                    | `automations.trigger.own` or `.any`, `sessions.create`      |
+| `list_skills`                 | `GET /skills`                                      | `skills.read`                                               |
+| `import_skill_from_git`       | `POST /skills/import` (+ preview)                  | `skills.read`, `skills.manage`                              |
+| `update_skill_from_git`       | `POST /skills/:id/reimport` (+ …)                  | `skills.read`, `skills.manage`                              |
+| `get_cost_analytics`          | `GET /analytics/dashboard`                         | `analytics.read`                                            |
+| `get_reliability_analytics`   | `GET /analytics/dashboard`                         | `analytics.read`                                            |
 
 `create_session`, `create_automation`, and `trigger_automation` also need `repositories.use` or
 `environments.use` for their targets, the same checks you face in the web UI. A triggered run uses
@@ -190,6 +194,15 @@ count only sessions the token's owner can see.
 The session tools hand work off from your machine to a cloud session: push a branch, start a session
 from it, and steer it while it runs.
 
+- `list_session_targets` lists where a session can start, as the web UI's new-session picker does:
+  each of your teams with the repositories and environments its sessions can use, and, unless the
+  workspace requires a team, what a session without a team can use. A team granted every repository
+  is listed as `"all"`, meaning `allRepositories`. It takes an optional `team_id`, a `search` term,
+  and a `limit` per list (50 by default, at most 200), reports how many matched, and keeps the whole
+  answer small enough for a client to hold. `list_models` lists the enabled models a `harness` can
+  run, with their reasoning efforts. Both need `sessions.create`: a token reads your teams and the
+  model list only to choose where a new session goes. An OAuth connection asked to step up for
+  either is asked for everything starting a session takes, so one sign-in covers both.
 - `create_session` takes the first prompt and a target: one repository (`repo_owner`, `repo_name`,
   and an optional `branch` to start from) or one `environment_id`. It also takes an optional
   `team_id`, `visibility`, `title`, `harness`, `model`, and `reasoning_effort`. It creates the
@@ -199,6 +212,10 @@ from it, and steer it while it runs.
   session with `get_session` before sending it again.
 - `send_prompt` queues a follow-up prompt behind whatever the session is processing. It works only
   on sessions you may collaborate on.
+- Session tools (`create_session`, `list_sessions`, `get_session`, `list_session_children`,
+  `get_session_child`) include a `url` linking to the session in the web UI: top level on
+  `create_session`, and on each session object elsewhere. It is left out where the web app URL is
+  not configured (the hosted server uses the deployment's `WEB_APP_URL`).
 - `get_session` reports whether the session is still working, the branch the agent works on, and its
   artifacts, including any pull request. Read what it did with `get_session_events`.
 

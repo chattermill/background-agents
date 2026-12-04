@@ -12,17 +12,26 @@ import { ControlPlaneError, MISSING_PERMISSION_HINT, type ControlPlaneClient } f
 import { TOOLS } from "./tools";
 
 /** A control-plane client whose requests are recorded and answered by the handlers given. */
-export function fakeToolClient(handlers: {
-  get?: (path: string, query?: unknown) => unknown;
-  post?: (path: string, body?: unknown, options?: unknown) => unknown;
-  patch?: (path: string, body?: unknown) => unknown;
-}) {
+export function fakeToolClient(
+  handlers: {
+    get?: (path: string, query?: unknown) => unknown;
+    post?: (path: string, body?: unknown, options?: unknown) => unknown;
+    patch?: (path: string, body?: unknown) => unknown;
+  },
+  webAppUrl: string | null = null
+) {
   const get = vi.fn(async (path: string, query?: unknown) => handlers.get?.(path, query));
   const post = vi.fn(async (path: string, body?: unknown, options?: unknown) =>
     handlers.post?.(path, body, options)
   );
   const patch = vi.fn(async (path: string, body?: unknown) => handlers.patch?.(path, body));
-  const client = { get, post, patch, withSignal: () => client } as unknown as ControlPlaneClient;
+  const client = {
+    get,
+    post,
+    patch,
+    webAppUrl,
+    withSignal: () => client,
+  } as unknown as ControlPlaneClient;
   return { client, get, post, patch };
 }
 
@@ -56,7 +65,7 @@ export function describeToolSurface(server: string, connect: ConnectToolServer):
         "unarchive_session",
         "update_skill_from_git",
       ]);
-      expect(tools).toHaveLength(24);
+      expect(tools).toHaveLength(26);
       // Re-import moves the skill's current revision, which is what later
       // sessions load; a client reads this to decide how hard to prompt.
       const hints = Object.fromEntries(
@@ -80,6 +89,9 @@ export function describeToolSurface(server: string, connect: ConnectToolServer):
       }
       expect(hints.list_session_children).toBe(false);
       expect(hints.get_session_child).toBe(false);
+      // Discovery changes nothing, though a token needs sessions.create for it.
+      expect(hints.list_session_targets).toBe(false);
+      expect(hints.list_models).toBe(false);
 
       // The nested unions are the shapes most likely to fail: the import tool's
       // assignments, and the shared trigger-condition union that create_automation

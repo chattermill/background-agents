@@ -37,7 +37,6 @@ async def probe() -> None:
             result = await client.request(
                 "initialize",
                 {"protocolVersion": 1, "clientCapabilities": {}},
-                timeout_seconds=20,
             )
             methods = {method.get("id") for method in result.get("authMethods", [])}
             if PERSONAL_AUTH_METHOD not in methods:
