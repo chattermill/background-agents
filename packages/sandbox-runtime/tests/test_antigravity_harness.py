@@ -134,9 +134,14 @@ async def test_signed_in_turn_projects_reply_tools_title_and_usage(tmp_path, agy
     harness = _harness(tmp_path, agy, credentials=credentials)
     try:
         outcome, events = await _run(harness, "use a tool", model="google/gemini-4-carbon")
+        _, later = await _run(harness, "again", "m2", model="google/gemini-4-carbon")
     finally:
         await harness.close()
 
+    # A new process clears a flag a previous sandbox may have left set, once.
+    assert events[0] == {"type": "sign_in_pending", "pending": False}
+    assert not [event for event in later if event["type"] == "sign_in_pending"]
+    events = events[1:]
     assert outcome.success and outcome.message_cost_usd == 0
     assert credentials.fetched == ["google"]
     path = credential_path(tmp_path / "state")
@@ -203,6 +208,21 @@ async def test_first_session_signs_in_then_runs_the_stashed_request(tmp_path, ag
     saved = json.loads(credentials.stored[0][1])
     assert saved["token"]["refresh_token"] == "r-4/0AfakeAuthorizationCode123"
     assert len([event for event in events if event["type"] == "step_start"]) == 1
+    # Signed in: a later code-shaped message is an ordinary prompt again.
+    pending = [event for event in events if event["type"] == "sign_in_pending"]
+    assert pending == [{"type": "sign_in_pending", "pending": False}]
+
+
+async def test_a_stopped_sign_in_is_cleared_on_the_next_turn(tmp_path, agy):
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        await _run(harness, "first request", "m1")
+        assert await harness.stop_execution(5)
+        _, events = await _run(harness, "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "m2")
+    finally:
+        await harness.close()
+    pending = [event for event in events if event["type"] == "sign_in_pending"]
+    assert pending[0] == {"type": "sign_in_pending", "pending": False}
 
 
 async def test_rejected_code_shows_a_new_link_and_keeps_the_request(tmp_path, agy):

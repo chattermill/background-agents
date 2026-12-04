@@ -460,6 +460,36 @@ describe("POST /internal/prompt", () => {
     ).toEqual([{ status: "failed", sign_in_code: null }]);
   });
 
+  it("stops holding codes once the harness reports it no longer waits for one", async () => {
+    const { stub } = await initSession();
+    for (const pending of [true, false]) {
+      const response = await stub.fetch("http://internal/internal/sandbox-event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "sign_in_pending",
+          pending,
+          sandboxId: "sb-1",
+          timestamp: Date.now() / 1000,
+        }),
+      });
+      expect(response.status).toBe(200);
+    }
+    expect(await queryDO(stub, "SELECT sign_in_pending FROM session")).toEqual([
+      { sign_in_pending: 0 },
+    ]);
+    const sha = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+    const response = await stub.fetch("http://internal/internal/prompt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: sha, authorId: "user-1", source: "web" }),
+    });
+    const { messageId } = await response.json<{ messageId: string }>();
+    expect(
+      await queryDO(stub, "SELECT content, sign_in_code FROM messages WHERE id = ?", messageId)
+    ).toEqual([{ content: sha, sign_in_code: null }]);
+  });
+
   it("stores a code-shaped message as written when no sign-in is pending", async () => {
     const { stub } = await initSession();
     const response = await stub.fetch("http://internal/internal/prompt", {

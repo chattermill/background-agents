@@ -131,7 +131,7 @@ export class SessionSandboxEventProcessor {
         this.runtime.handleSessionTitle(event);
         return;
       case "sign_in_pending":
-        this.runtime.handleSignInPending();
+        this.runtime.handleSignInPending(event);
         return;
       case "ready":
         await this.runtime.handleReady(event, context);

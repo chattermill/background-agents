@@ -139,6 +139,9 @@ class AntigravityHarness:
         self._unstopped_signins: list[AgySignIn] = []
         self._signin_url: str | None = None
         self._stashed: HarnessPrompt | None = None
+        # What the control plane was last told about sign-in; None until this
+        # process tells it anything, since a stale flag can outlive a sandbox.
+        self._announced_pending: bool | None = None
         self.tier: str | None = None
 
     # -- connection -------------------------------------------------------
@@ -317,6 +320,8 @@ class AntigravityHarness:
         context_lost = False
         try:
             async with turn_deadline:
+                if self._signin is None or not self._signin.waiting:
+                    await self._announce_sign_in(emit, pending=False)
                 if self._signin is not None and self._signin.waiting:
                     next_prompt = await self._continue_sign_in(prompt, events, emit)
                     if next_prompt is None:
@@ -518,11 +523,18 @@ class AntigravityHarness:
             await emit(events.start())
         # Sent before the link, so the control plane keeps the owner's code
         # out of the transcript however soon it arrives.
-        await emit({"type": "sign_in_pending"})
+        await self._announce_sign_in(emit, pending=True)
         for event in events.append_notice(SIGN_IN_PROMPT.format(url=self._signin_url)):
             await emit(event)
         for event in events.finish(None):
             await emit(event)
+
+    async def _announce_sign_in(self, emit: EventSink, *, pending: bool) -> None:
+        # Every link is announced: the control plane clears its flag on the
+        # first code-shaped message, which may not be the one that completes.
+        if pending or self._announced_pending is not False:
+            await emit({"type": "sign_in_pending", "pending": pending})
+            self._announced_pending = pending
 
     async def _continue_sign_in(
         self, prompt: HarnessPrompt, events: AcpTurnEvents, emit: EventSink
@@ -545,6 +557,7 @@ class AntigravityHarness:
             await self._start_sign_in(retry, events, emit, started=True)
             return None
         await self._stop_sign_in()
+        await self._announce_sign_in(emit, pending=False)
         self.log.info("antigravity.signin.completed")
         saved = await self._save_credential()
         who = f" as {email}" if email else ""

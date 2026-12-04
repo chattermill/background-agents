@@ -273,6 +273,8 @@ const nonArtifactSandboxEventSchemas = [
   // of the transcript. Critical (ack'd) on the bridge side.
   sandboxEventBaseSchema.extend({
     type: z.literal("sign_in_pending"),
+    /** False once the harness is no longer waiting for a code. Absent means true. */
+    pending: z.boolean().optional(),
   }),
   // The bridge's answer to the `snapshot` command; carries the agent session
   // id so the snapshot can be resumed. Critical (ack'd) on the bridge side.
