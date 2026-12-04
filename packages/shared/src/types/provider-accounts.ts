@@ -137,6 +137,11 @@ export const modelProviderAccountSchema = z.strictObject({
    * app. Such an account is disabled until confirmed. Omitted means false.
    */
   pendingConfirmation: z.boolean().optional(),
+  /**
+   * The Google address a session sign-in reported. The sandbox supplies it,
+   * so it is unverified. Present only while the account awaits confirmation.
+   */
+  reportedEmail: z.string().min(1).optional(),
 });
 export type ModelProviderAccount = z.infer<typeof modelProviderAccountSchema>;
 

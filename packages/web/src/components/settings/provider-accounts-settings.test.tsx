@@ -13,6 +13,7 @@ import type {
 import {
   HARNESS_SIGN_IN_INSTRUCTIONS,
   PENDING_CONFIRMATION_HINT,
+  reportedEmailHint,
   ProviderAccountsSettings,
 } from "./provider-accounts-settings";
 import { CHATGPT_DEVICE_AUTHORIZATION_SETTINGS_URL } from "./provider-device-authorization-dialog";
@@ -834,12 +835,20 @@ describe("ProviderAccountsSettings personal Google accounts", () => {
   it("asks the owner to confirm an account a session sign-in saved", async () => {
     accountsResult = [
       googleAccount,
-      { ...secondGoogleAccount, status: "disabled", pendingConfirmation: true },
+      {
+        ...secondGoogleAccount,
+        displayName: "Session abcd1234, 2026-12-04 10:15:32 UTC",
+        status: "disabled",
+        pendingConfirmation: true,
+        reportedEmail: "other@example.com",
+      },
     ];
     render(<ProviderAccountsSettings />);
     const card = screen.getByRole("region", { name: "Google AI accounts" });
     expect(card).toHaveTextContent("Needs confirmation");
     expect(card).toHaveTextContent(PENDING_CONFIRMATION_HINT);
+    expect(card).toHaveTextContent("Session abcd1234, 2026-12-04 10:15:32 UTC");
+    expect(card).toHaveTextContent(reportedEmailHint("other@example.com"));
     // Not usable yet, so it cannot be made the default.
     expect(screen.queryByRole("button", { name: "Make default" })).not.toBeInTheDocument();
 

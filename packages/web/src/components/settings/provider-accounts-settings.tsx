@@ -132,6 +132,11 @@ export const HARNESS_SIGN_IN_INSTRUCTIONS =
 export const PENDING_CONFIRMATION_HINT =
   "Signed in from a session. Confirm it if you signed in yourself, and your other sessions can use it. Remove it if you didn't.";
 
+/** The address comes from the sandbox, so it is shown as a claim, not as the account's identity. */
+export function reportedEmailHint(email: string) {
+  return `The session reported ${email}. Google has not verified this.`;
+}
+
 function PersonalProviderCard({
   provider,
   subscriptionName,
@@ -197,9 +202,16 @@ function PersonalProviderCard({
                     )}
                   </div>
                   {account.pendingConfirmation ? (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {PENDING_CONFIRMATION_HINT}
-                    </p>
+                    <>
+                      {account.reportedEmail && (
+                        <p className="mt-1 text-xs text-foreground">
+                          {reportedEmailHint(account.reportedEmail)}
+                        </p>
+                      )}
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {PENDING_CONFIRMATION_HINT}
+                      </p>
+                    </>
                   ) : (
                     <p className="mt-1 text-xs text-muted-foreground">
                       Used {relativeDateLabel(account.lastUsedAt)}

@@ -27,6 +27,7 @@ interface AccountRow {
   archived_at: number | null;
   lifecycle_version: number;
   pending_confirmation_session_id?: string | null;
+  reported_email?: string | null;
 }
 
 export interface CreateModelProviderAccount {
@@ -39,6 +40,8 @@ export interface CreateModelProviderAccount {
   lastVerifiedAt?: number | null;
   /** The session a sandbox sign-in came from; the account waits for its owner. */
   pendingConfirmationSessionId?: string | null;
+  /** The Google address a session sign-in reported; unverified. */
+  reportedEmail?: string | null;
   now?: number;
 }
 
@@ -62,7 +65,12 @@ function toAccount(row: AccountRow): ModelProviderAccount {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     archivedAt: row.archived_at,
-    ...(row.pending_confirmation_session_id ? { pendingConfirmation: true } : {}),
+    ...(row.pending_confirmation_session_id
+      ? {
+          pendingConfirmation: true,
+          ...(row.reported_email ? { reportedEmail: row.reported_email } : {}),
+        }
+      : {}),
   };
 }
 
@@ -85,8 +93,8 @@ export class ModelProviderAccountStore {
         `INSERT INTO model_provider_accounts (
            id, provider, display_name, external_account_id,
            status, created_by, updated_by, last_verified_at,
-           created_at, updated_at, pending_confirmation_session_id
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           created_at, updated_at, pending_confirmation_session_id, reported_email
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         input.id,
@@ -99,8 +107,31 @@ export class ModelProviderAccountStore {
         input.lastVerifiedAt ?? null,
         now,
         now,
-        input.pendingConfirmationSessionId ?? null
+        input.pendingConfirmationSessionId ?? null,
+        input.reportedEmail ?? null
       );
+  }
+
+  /**
+   * Archive the owner's unconfirmed accounts that reported this address, so a
+   * new sign-in replaces them. Confirmed accounts are never touched.
+   */
+  bindArchivePendingByReportedEmail(
+    provider: ModelProviderId,
+    ownerUserId: string,
+    reportedEmail: string,
+    now = Date.now()
+  ): SqlStatement {
+    assertModelProviderId(provider);
+    return this.db
+      .prepare(
+        `UPDATE model_provider_accounts
+         SET archived_at = ?, updated_by = ?, updated_at = ?,
+             lifecycle_version = lifecycle_version + 1
+         WHERE provider = ? AND created_by = ? AND reported_email = ?
+           AND pending_confirmation_session_id IS NOT NULL AND archived_at IS NULL`
+      )
+      .bind(now, ownerUserId, now, provider, ownerUserId, reportedEmail);
   }
 
   /** The session an unconfirmed sandbox sign-in came from, or null once confirmed. */
@@ -128,8 +159,9 @@ export class ModelProviderAccountStore {
     return this.db
       .prepare(
         `UPDATE model_provider_accounts
-         SET status = 'active', pending_confirmation_session_id = NULL, updated_by = ?,
-             updated_at = ?, lifecycle_version = lifecycle_version + 1
+         SET status = 'active', pending_confirmation_session_id = NULL,
+             display_name = COALESCE(reported_email, display_name), reported_email = NULL,
+             updated_by = ?, updated_at = ?, lifecycle_version = lifecycle_version + 1
          WHERE id = ? AND created_by = ? AND archived_at IS NULL
            AND status = 'disabled' AND pending_confirmation_session_id IS NOT NULL`
       )

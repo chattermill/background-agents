@@ -215,7 +215,12 @@ const signedInCredentialSchema = z.strictObject({ secret: z.string().min(1) });
 /** The credential file plus its JSON-string escaping and the envelope. */
 const SIGNED_IN_CREDENTIAL_BODY_MAX_BYTES = ANTIGRAVITY_CREDENTIAL_MAX_BYTES * 2 + 1024;
 const DISPLAY_NAME_MAX_LENGTH = 100;
-const UNLABELLED_GOOGLE_ACCOUNT_NAME = "Google AI";
+
+/** What a session sign-in is called until its owner confirms it. */
+function pendingAccountLabel(sessionId: string, now: number): string {
+  const at = new Date(now).toISOString().slice(0, 19).replace("T", " ");
+  return `Session ${sessionId.slice(0, 8)}, ${at} UTC`;
+}
 
 function signInRequestError(
   provider: string,
@@ -287,43 +292,47 @@ async function handleSignedInCredential(
   const credentials = new ProviderCredentialStore(ctx.db, env.PROVIDER_ACCOUNTS_ENCRYPTION_KEY);
   const now = Date.now();
 
-  // The email in the file is self-reported by the sandbox, so it is only a
-  // label, never an identity: other users are never consulted. Anything the
-  // harness sends, other code in the sandbox can send too, so an upload may
-  // only create an account. It never replaces, re-activates or rebinds one
-  // the owner already has; that would let in-sandbox code substitute another
-  // credential into every later session of the owner. The new account waits
-  // for the owner's confirmation, which only their own browser can give, so
-  // an upload the owner did not make never reaches their other sessions.
-  const displayName = (file.email ?? UNLABELLED_GOOGLE_ACCOUNT_NAME).slice(
-    0,
-    DISPLAY_NAME_MAX_LENGTH
-  );
-  const findLabelled = async () =>
-    (await accounts.list(provider)).find(
-      (account) => account.createdBy === ownerUserId && account.displayName === displayName
+  // The email in the file is self-reported by the sandbox, so it is never an
+  // identity: other users are never consulted, and until the owner confirms
+  // the account it is labelled by the session and time it came from, with the
+  // address shown only as a claim. Anything the harness sends, other code in
+  // the sandbox can send too, so an upload never replaces, re-activates or
+  // rebinds an account the owner confirmed; that would let in-sandbox code
+  // substitute another credential into every later session of the owner. It
+  // does replace an unconfirmed account that reported the same address, so a
+  // stray upload cannot block the owner's own sign-in. The new account waits
+  // for the owner's confirmation, which only their own browser can give.
+  const reportedEmail = file.email ? file.email.slice(0, DISPLAY_NAME_MAX_LENGTH) : null;
+  if (reportedEmail) {
+    const confirmed = (await accounts.list(provider)).find(
+      (account) =>
+        account.createdBy === ownerUserId &&
+        !account.pendingConfirmation &&
+        account.displayName === reportedEmail
     );
-  const labelTaken = (existing: { pendingConfirmation?: boolean }) =>
-    error(
-      existing.pendingConfirmation
-        ? `Your Google AI account ${displayName} is waiting for you to confirm it. Confirm it under Settings > Accounts, or remove it there and sign in again.`
-        : `You already have a Google AI account connected as ${displayName}. Remove it under Settings > Accounts, then sign in again.`,
-      409
-    );
-  const existing = await findLabelled();
-  if (existing) return labelTaken(existing);
+    if (confirmed) {
+      return error(
+        `You already have a Google AI account connected as ${reportedEmail}. Remove it under Settings > Accounts, then sign in again.`,
+        409
+      );
+    }
+  }
 
   const accountId = generateId();
   let written: boolean;
   try {
-    const results = await ctx.db.batch([
+    const statements = [
+      ...(reportedEmail
+        ? [accounts.bindArchivePendingByReportedEmail(provider, ownerUserId, reportedEmail, now)]
+        : []),
       accounts.bindCreate({
         id: accountId,
         provider,
-        displayName,
+        displayName: pendingAccountLabel(sessionId, now),
         externalAccountId: null,
         status: "disabled",
         pendingConfirmationSessionId: sessionId,
+        reportedEmail,
         actorId: ownerUserId,
         lastVerifiedAt: now,
         now,
@@ -337,14 +346,12 @@ async function handleSignedInCredential(
         now,
       }),
       sessions.bindSignedInProviderAccount(sessionId, provider, accountId),
-    ]);
-    written = results[2].meta.changes === 1;
+    ];
+    const results = await ctx.db.batch(statements);
+    written = results[results.length - 1].meta.changes === 1;
   } catch (cause) {
     if (!/constraint/i.test(cause instanceof Error ? cause.message : String(cause))) throw cause;
-    // A concurrent sign-in created the same label first: that is the same
-    // refusal as above, not something a retry can change.
-    const raced = await findLabelled();
-    if (raced) return labelTaken(raced);
+    // The same session signed in twice within a second; the retry gets a new label.
     written = false;
   }
   if (!written) {

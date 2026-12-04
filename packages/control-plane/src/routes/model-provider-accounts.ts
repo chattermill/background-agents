@@ -623,15 +623,27 @@ modelProviderAccountRoutes.post(
       // One batch, so the account never ends up active without the default
       // it was owed; the default insert sees the account only once it is active.
       const now = Date.now();
-      const [confirmed] = await ctx.db.batch([
-        store.bindConfirmPending(id, ctx.principal.userId, now),
-        new ProviderUserDefaultStore(ctx.db).bindSetIfMissing(
-          ctx.principal.userId,
-          account.provider,
-          id,
-          now
-        ),
-      ]);
+      let confirmed: { meta: { changes: number } };
+      try {
+        [confirmed] = await ctx.db.batch([
+          store.bindConfirmPending(id, ctx.principal.userId, now),
+          new ProviderUserDefaultStore(ctx.db).bindSetIfMissing(
+            ctx.principal.userId,
+            account.provider,
+            id,
+            now
+          ),
+        ]);
+      } catch (cause) {
+        if (!/constraint/i.test(cause instanceof Error ? cause.message : String(cause)))
+          throw cause;
+        // Confirming takes the reported address as the label, and another of
+        // the owner's accounts already has it.
+        return error(
+          `You already have a Google AI account connected as ${account.reportedEmail}. Remove one of them under Settings > Accounts.`,
+          409
+        );
+      }
       if (confirmed.meta.changes === 0) {
         return error("Provider account is not waiting for confirmation", 409);
       }

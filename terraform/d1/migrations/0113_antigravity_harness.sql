@@ -129,3 +129,8 @@ CREATE UNIQUE INDEX idx_model_provider_accounts_personal_label
 --    app, which activates it and clears this column. A plain column keeps the
 --    status CHECK, and so the referenced table, as it is.
 ALTER TABLE model_provider_accounts ADD COLUMN pending_confirmation_session_id TEXT;
+
+-- 8. The Google address the sandbox reported for a session sign-in. It is
+--    unverified, so a pending account is labelled by its session and time and
+--    shows this only as a claim. Confirming relabels the account with it.
+ALTER TABLE model_provider_accounts ADD COLUMN reported_email TEXT;
