@@ -625,7 +625,8 @@ modelProviderAccountRoutes.post(
       const now = Date.now();
       let confirmed: { meta: { changes: number } };
       try {
-        [confirmed] = await ctx.db.batch([
+        [, confirmed] = await ctx.db.batch([
+          store.bindArchiveOtherPendingWithSameReport(id, ctx.principal.userId, now),
           store.bindConfirmPending(id, ctx.principal.userId, now),
           new ProviderUserDefaultStore(ctx.db).bindSetIfMissing(
             ctx.principal.userId,

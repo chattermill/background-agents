@@ -375,7 +375,9 @@ describe("in-session Google sign-in", () => {
       provider: "google",
       // The email is self-reported by the sandbox, so until the owner confirms
       // the account it is named by its session and only reports the address.
-      displayName: expect.stringMatching(/^Session agy-crea, \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC$/),
+      displayName: expect.stringMatching(
+        /^Session agy-create-\d+, \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC$/
+      ),
       reportedEmail: "owner@example.com",
       externalAccountId: null,
       createdBy: OWNER,
@@ -474,8 +476,8 @@ describe("in-session Google sign-in", () => {
     );
   });
 
-  it("replaces the owner's unconfirmed account that reported the same address", async () => {
-    const first = `agy-replace-pending-1-${Date.now()}`;
+  it("lets a stray unconfirmed upload neither block nor replace the owner's sign-in", async () => {
+    const first = `agy-stray-1-${Date.now()}`;
     await antigravitySession(first);
     const stray = await (
       await uploadCredential(
@@ -484,25 +486,31 @@ describe("in-session Google sign-in", () => {
       )
     ).json<{ accountId: string }>();
 
-    // A stray unconfirmed upload never blocks the owner's own sign-in.
-    const second = `agy-replace-pending-2-${Date.now()}`;
+    const second = `agy-stray-2-${Date.now()}`;
     await antigravitySession(second);
     const response = await uploadCredential(
       second,
       JSON.stringify({ secret: credentialFile("owner@example.com") })
     );
     expect(response.status).toBe(200);
-    const replacement = await response.json<{ accountId: string }>();
+    const own = await response.json<{ accountId: string }>();
 
+    // An upload never archives: both wait, each named by its own session.
     const store = new ModelProviderAccountStore(env.DB);
+    const pending = await Promise.all(
+      [stray, own].map(({ accountId }) => store.getById(accountId))
+    );
+    expect(pending.map((account) => account?.archivedAt)).toEqual([null, null]);
+    expect(pending[0]?.displayName).not.toBe(pending[1]?.displayName);
+
+    // Confirming one from the owner's browser retires the other.
+    expect((await confirmAccount(own.accountId)).status).toBe(200);
     expect((await store.getById(stray.accountId))?.archivedAt).toEqual(expect.any(Number));
-    expect(await store.getById(replacement.accountId)).toMatchObject({
-      reportedEmail: "owner@example.com",
-      pendingConfirmation: true,
-      archivedAt: null,
+    expect(await store.getById(own.accountId)).toMatchObject({
+      displayName: "owner@example.com",
+      status: "active",
     });
     expect((await confirmAccount(stray.accountId)).status).toBe(404);
-    expect((await confirmAccount(replacement.accountId)).status).toBe(200);
   });
 
   it.each(["active", "disabled", "reconnect_required"] as const)(
@@ -611,7 +619,7 @@ describe("in-session Google sign-in", () => {
     expect(await userDefault(OTHER_USER)).toBe(otherAccount.accountId);
   });
 
-  it("settles concurrent first sign-ins on one live account, never a server error", async () => {
+  it("keeps concurrent first sign-ins until the owner confirms one, never a server error", async () => {
     const names = [0, 1].map((index) => `agy-race-${index}-${Date.now()}`);
     for (const name of names) await antigravitySession(name);
     const body = JSON.stringify({ secret: credentialFile("race@example.com") });
@@ -624,8 +632,16 @@ describe("in-session Google sign-in", () => {
        WHERE provider = 'google' AND created_by = ? AND archived_at IS NULL`
     )
       .bind(OWNER)
+      .all<{ id: string }>();
+    expect(rows.results).toHaveLength(2);
+    expect((await confirmAccount(rows.results[0].id)).status).toBe(200);
+    const live = await env.DB.prepare(
+      `SELECT id FROM model_provider_accounts
+       WHERE provider = 'google' AND created_by = ? AND archived_at IS NULL`
+    )
+      .bind(OWNER)
       .all();
-    expect(rows.results).toHaveLength(1);
+    expect(live.results).toEqual([{ id: rows.results[0].id }]);
   });
 
   it("never delivers an account to another user's session", async () => {

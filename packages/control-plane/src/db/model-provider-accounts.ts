@@ -113,25 +113,31 @@ export class ModelProviderAccountStore {
   }
 
   /**
-   * Archive the owner's unconfirmed accounts that reported this address, so a
-   * new sign-in replaces them. Confirmed accounts are never touched.
+   * When the owner confirms a session sign-in, archive their other unconfirmed
+   * accounts that reported the same address. Runs before the confirmation in
+   * the same batch, while the confirmed account still carries the address.
+   * Only the owner's own confirmation calls this; an upload never archives.
    */
-  bindArchivePendingByReportedEmail(
-    provider: ModelProviderId,
+  bindArchiveOtherPendingWithSameReport(
+    confirmedId: string,
     ownerUserId: string,
-    reportedEmail: string,
     now = Date.now()
   ): SqlStatement {
-    assertModelProviderId(provider);
     return this.db
       .prepare(
         `UPDATE model_provider_accounts
          SET archived_at = ?, updated_by = ?, updated_at = ?,
              lifecycle_version = lifecycle_version + 1
-         WHERE provider = ? AND created_by = ? AND reported_email = ?
-           AND pending_confirmation_session_id IS NOT NULL AND archived_at IS NULL`
+         WHERE id != ? AND created_by = ? AND archived_at IS NULL
+           AND pending_confirmation_session_id IS NOT NULL
+           AND reported_email = (
+             SELECT reported_email FROM model_provider_accounts
+             WHERE id = ? AND created_by = ? AND archived_at IS NULL
+               AND pending_confirmation_session_id IS NOT NULL
+           )
+           AND provider = (SELECT provider FROM model_provider_accounts WHERE id = ?)`
       )
-      .bind(now, ownerUserId, now, provider, ownerUserId, reportedEmail);
+      .bind(now, ownerUserId, now, confirmedId, ownerUserId, confirmedId, ownerUserId, confirmedId);
   }
 
   /** The session an unconfirmed sandbox sign-in came from, or null once confirmed. */

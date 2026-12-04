@@ -219,7 +219,8 @@ const DISPLAY_NAME_MAX_LENGTH = 100;
 /** What a session sign-in is called until its owner confirms it. */
 function pendingAccountLabel(sessionId: string, now: number): string {
   const at = new Date(now).toISOString().slice(0, 19).replace("T", " ");
-  return `Session ${sessionId.slice(0, 8)}, ${at} UTC`;
+  // The full session id (capped to fit the label limit) keeps sessions apart.
+  return `Session ${sessionId.slice(0, 60)}, ${at} UTC`;
 }
 
 function signInRequestError(
@@ -296,12 +297,12 @@ async function handleSignedInCredential(
   // identity: other users are never consulted, and until the owner confirms
   // the account it is labelled by the session and time it came from, with the
   // address shown only as a claim. Anything the harness sends, other code in
-  // the sandbox can send too, so an upload never replaces, re-activates or
-  // rebinds an account the owner confirmed; that would let in-sandbox code
-  // substitute another credential into every later session of the owner. It
-  // does replace an unconfirmed account that reported the same address, so a
-  // stray upload cannot block the owner's own sign-in. The new account waits
-  // for the owner's confirmation, which only their own browser can give.
+  // the sandbox can send too, so an upload never replaces, re-activates,
+  // rebinds or archives any account; that would let in-sandbox code
+  // substitute another credential into the owner's sessions or remove their
+  // own pending sign-in. Pending accounts are named by session, so several
+  // may report the same address without blocking each other; the owner
+  // confirms one from their own browser, which retires the rest.
   const reportedEmail = file.email ? file.email.slice(0, DISPLAY_NAME_MAX_LENGTH) : null;
   if (reportedEmail) {
     const confirmed = (await accounts.list(provider)).find(
@@ -322,9 +323,6 @@ async function handleSignedInCredential(
   let written: boolean;
   try {
     const statements = [
-      ...(reportedEmail
-        ? [accounts.bindArchivePendingByReportedEmail(provider, ownerUserId, reportedEmail, now)]
-        : []),
       accounts.bindCreate({
         id: accountId,
         provider,
