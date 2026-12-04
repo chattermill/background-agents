@@ -15,6 +15,7 @@ import {
   closeWebSocket,
 } from "./helpers";
 import { hostContract } from "../conformance/session-core-conformance";
+import { componentsOf, runInSessionDO } from "./session-do-access";
 
 const SANDBOX_TOKEN = "prompt-order-sandbox-token";
 const SANDBOX_ID = "prompt-order-sandbox";
@@ -410,6 +411,53 @@ describe("POST /internal/prompt", () => {
       { sign_in_pending: 0 },
     ]);
     await closeWebSocket(sandboxWs!);
+  });
+
+  it("holds a sign-in code sent with an attachment, and drops it when the message ends unsent", async () => {
+    const { stub } = await initSession();
+    const pending = await stub.fetch("http://internal/internal/sandbox-event", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "sign_in_pending",
+        sandboxId: "sb-1",
+        timestamp: Date.now() / 1000,
+      }),
+    });
+    expect(pending.status).toBe(200);
+    await stub.fetch("http://internal/internal/attachments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "record",
+        attachmentId: "attachment-1",
+        mimeType: "image/png",
+        sizeBytes: 1024,
+      }),
+    });
+    const code = "4/0AfakeAuthorizationCode123";
+    const response = await stub.fetch("http://internal/internal/prompt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: code,
+        authorId: "user-1",
+        source: "web",
+        attachments: [{ name: "screenshot.png", attachmentId: "attachment-1" }],
+      }),
+    });
+    const { messageId } = await response.json<{ messageId: string }>();
+    expect(
+      await queryDO(stub, "SELECT content, sign_in_code FROM messages WHERE id = ?", messageId)
+    ).toEqual([{ content: "Sign-in code sent", sign_in_code: code }]);
+
+    // The message fails before it is ever sent; the code goes with it.
+    await runInSessionDO(stub, (instance) =>
+      componentsOf(instance).messageQueue.failPendingMessage(messageId, "stopped")
+    );
+    expect(
+      await queryDO(stub, "SELECT status, sign_in_code FROM messages WHERE id = ?", messageId)
+    ).toEqual([{ status: "failed", sign_in_code: null }]);
   });
 
   it("stores a code-shaped message as written when no sign-in is pending", async () => {

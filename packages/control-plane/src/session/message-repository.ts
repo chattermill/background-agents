@@ -554,7 +554,9 @@ export class MessageRepository {
 
       const status = event.success ? "completed" : "failed";
       this.sql.exec(
-        `UPDATE messages SET status = ?, completed_at = ?, error_message = ? WHERE id = ?`,
+        // A held sign-in code never outlives its message, sent or not.
+        `UPDATE messages SET status = ?, completed_at = ?, error_message = ?, sign_in_code = NULL
+         WHERE id = ?`,
         status,
         completedAt,
         event.success ? null : (event.error ?? null),

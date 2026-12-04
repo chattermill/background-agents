@@ -992,10 +992,9 @@ export class SessionMessageQueue {
       getValidHarnessOrDefault(this.repository.getSession()?.harness)
     );
     // A code answering a pending in-session sign-in never enters the transcript.
+    // The harness reads only the text, so an attachment does not change that.
     const holdsSignInCode =
-      this.repository.getSession()?.sign_in_pending === 1 &&
-      !attachments?.length &&
-      looksLikeSignInCode(data.content);
+      this.repository.getSession()?.sign_in_pending === 1 && looksLikeSignInCode(data.content);
     try {
       // A failed insert rejects the prompt, so it must not keep the identity either.
       this.repository.transaction(() => {
