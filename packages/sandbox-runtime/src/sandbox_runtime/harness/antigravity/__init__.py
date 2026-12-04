@@ -516,6 +516,9 @@ class AntigravityHarness:
         self.log.info("antigravity.signin.started")
         if not started:
             await emit(events.start())
+        # Sent before the link, so the control plane keeps the owner's code
+        # out of the transcript however soon it arrives.
+        await emit({"type": "sign_in_pending"})
         for event in events.append_notice(SIGN_IN_PROMPT.format(url=self._signin_url)):
             await emit(event)
         for event in events.finish(None):

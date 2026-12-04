@@ -356,6 +356,80 @@ describe("POST /internal/prompt", () => {
     await closeWebSocket(sandboxWs!);
   });
 
+  it("keeps a sign-in code out of the transcript and sends it only to the sandbox", async () => {
+    const name = `prompt-sign-in-code-${Date.now()}`;
+    const { stub } = await initNamedSession(name);
+    await seedSandboxAuth(stub, { authToken: SANDBOX_TOKEN, sandboxId: SANDBOX_ID });
+    const { ws: sandboxWs } = await openSandboxWs(name, {
+      authToken: SANDBOX_TOKEN,
+      sandboxId: SANDBOX_ID,
+    });
+    sandboxWs!.accept();
+    const enqueue = async (content: string) =>
+      (
+        await (
+          await stub.fetch("http://internal/internal/prompt", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ content, authorId: "user-1", source: "web" }),
+          })
+        ).json<{ messageId: string }>()
+      ).messageId;
+    const signInPending = () =>
+      stub.fetch("http://internal/internal/sandbox-event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "sign_in_pending",
+          sandboxId: SANDBOX_ID,
+          timestamp: Date.now() / 1000,
+        }),
+      });
+    const code = "4/0AfakeAuthorizationCode123";
+
+    expect((await signInPending()).status).toBe(200);
+    const dispatched = collectMessages(sandboxWs!, {
+      until: (message) => message.type === "prompt",
+    });
+    const codeId = await enqueue(code);
+    const prompt = (await dispatched).find((message) => message.type === "prompt");
+
+    expect(prompt).toMatchObject({ messageId: codeId, content: code });
+    expect(
+      await queryDO(stub, "SELECT content, sign_in_code FROM messages WHERE id = ?", codeId)
+    ).toEqual([{ content: "Sign-in code sent", sign_in_code: null }]);
+    const [event] = await queryDO<{ data: string }>(
+      stub,
+      "SELECT data FROM events WHERE type = 'user_message' AND message_id = ?",
+      codeId
+    );
+    expect(JSON.parse(event.data).content).toBe("Sign-in code sent");
+    expect(JSON.stringify(await queryDO(stub, "SELECT data FROM events"))).not.toContain(code);
+    // One code per link: the next code-shaped message is an ordinary prompt.
+    expect(await queryDO(stub, "SELECT sign_in_pending FROM session")).toEqual([
+      { sign_in_pending: 0 },
+    ]);
+    await closeWebSocket(sandboxWs!);
+  });
+
+  it("stores a code-shaped message as written when no sign-in is pending", async () => {
+    const { stub } = await initSession();
+    const response = await stub.fetch("http://internal/internal/prompt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: "4/0AfakeAuthorizationCode123",
+        authorId: "user-1",
+        source: "web",
+      }),
+    });
+    const { messageId } = await response.json<{ messageId: string }>();
+
+    expect(
+      await queryDO(stub, "SELECT content, sign_in_code FROM messages WHERE id = ?", messageId)
+    ).toEqual([{ content: "4/0AfakeAuthorizationCode123", sign_in_code: null }]);
+  });
+
   hostContract("host.concurrent-prompt-claim", async () => {
     const name = `prompt-concurrent-${Date.now()}`;
     const { stub } = await initNamedSession(name);

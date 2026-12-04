@@ -126,6 +126,8 @@ export interface CreateMessageData {
   autofixFeedbackKey?: string | null;
   autofixPrKey?: string | null;
   originContext?: string | null;
+  /** A sign-in code sent to the sandbox in place of `content`, then wiped. */
+  signInCode?: string | null;
   status: MessageStatus;
   createdAt: number;
 }
@@ -450,8 +452,8 @@ export class MessageRepository {
          id, author_id, author_canonical_user_id, content, source, model, reasoning_effort,
          attachments, callback_context, client_request_id, request_fingerprint,
          autofix_feedback_key, autofix_pr_key, origin_context, status, created_at,
-         admitted_canonical_user_id, mcp_eligible
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         admitted_canonical_user_id, mcp_eligible, sign_in_code
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       data.id,
       data.authorId,
       data.authorCanonicalUserId ?? null,
@@ -469,7 +471,16 @@ export class MessageRepository {
       data.status,
       data.createdAt,
       data.admittedCanonicalUserId ?? null,
-      data.mcpEligible ? 1 : 0
+      data.mcpEligible ? 1 : 0,
+      data.signInCode ?? null
+    );
+  }
+
+  /** Drop a message's held sign-in code once the sandbox has it. */
+  clearSignInCode(messageId: string): void {
+    this.sql.exec(
+      `UPDATE messages SET sign_in_code = NULL WHERE id = ? AND sign_in_code IS NOT NULL`,
+      messageId
     );
   }
 

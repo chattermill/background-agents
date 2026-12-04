@@ -844,6 +844,17 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       );
     },
   },
+  {
+    id: 62,
+    description: "Keep an in-session sign-in code out of the transcript",
+    run: (sql) => {
+      runMigration(
+        sql,
+        "ALTER TABLE session ADD COLUMN sign_in_pending INTEGER NOT NULL DEFAULT 0"
+      );
+      runMigration(sql, "ALTER TABLE messages ADD COLUMN sign_in_code TEXT");
+    },
+  },
 ];
 
 function removePersistedHookOutputTails(sql: SqlStorage): void {

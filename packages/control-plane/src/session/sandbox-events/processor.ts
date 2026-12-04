@@ -47,6 +47,7 @@ const CRITICAL_EVENT_TYPES: ReadonlySet<string> = new Set([
   "push_error",
   "sandbox_generation_ready",
   "preservation_prepared",
+  "sign_in_pending",
 ]);
 
 /**
@@ -128,6 +129,9 @@ export class SessionSandboxEventProcessor {
         return;
       case "session_title":
         this.runtime.handleSessionTitle(event);
+        return;
+      case "sign_in_pending":
+        this.runtime.handleSignInPending();
         return;
       case "ready":
         await this.runtime.handleReady(event, context);

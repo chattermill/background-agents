@@ -61,6 +61,8 @@ export const sessionRowSchema = z.object({
   max_cost_usd: z.number().nullable(), // Mutable effective session cost limit; NULL = unlimited
   budget_exhausted: z.number(), // 0 = promptable by budget, 1 = paused
   environment_id: z.string().nullable(), // Launch environment provenance; NULL for repo-launched/ad-hoc sessions
+  // 1 while the harness waits for an in-session sign-in code (Antigravity).
+  sign_in_pending: z.number().optional(),
   created_at: z.number(),
   updated_at: z.number(),
 });
@@ -138,6 +140,8 @@ export const messageRowSchema = z.object({
   error_message: z.string().nullable(),
   stop_confirmation_deadline: z.number().nullable(),
   reported_cost_usd: z.number(),
+  // A sign-in code held out of `content` until it is sent to the sandbox.
+  sign_in_code: z.string().nullable().optional(),
   created_at: z.number(),
   started_at: z.number().nullable(),
   completed_at: z.number().nullable(),

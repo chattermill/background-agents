@@ -65,6 +65,7 @@ import type {
   EnqueuePromptCoreData,
   PromptMessageData,
 } from "./message-queue-types";
+import { looksLikeSignInCode, SIGN_IN_CODE_PLACEHOLDER } from "./sign-in-code";
 
 const AUTOFIX_ATTEMPT_WINDOW_MS = 24 * 60 * 60 * 1_000;
 const STUCK_PROCESSING_ERROR = "Execution timed out (stuck processing)";
@@ -570,7 +571,7 @@ export class SessionMessageQueue {
     const command: SandboxCommand = {
       type: "prompt",
       messageId: message.id,
-      content: message.content,
+      content: message.sign_in_code ?? message.content,
       model: resolvedModel,
       reasoningEffort: resolvedEffort,
       author: {
@@ -644,6 +645,7 @@ export class SessionMessageQueue {
       await this.sandboxLifecycle.terminateUnresponsiveSandbox("prompt_dispatch_send_failed");
       await this.executionStop.resumeAfterSandboxTermination();
     } else {
+      if (message.sign_in_code) this.messageRepository.clearSignInCode(message.id);
       this.messenger.broadcast({ type: "sandbox_event", event: userMessageEvent });
       this.messenger.broadcast({ type: "processing_status", isProcessing: true });
       try {
@@ -989,10 +991,16 @@ export class SessionMessageQueue {
       this.log,
       getValidHarnessOrDefault(this.repository.getSession()?.harness)
     );
+    // A code answering a pending in-session sign-in never enters the transcript.
+    const holdsSignInCode =
+      this.repository.getSession()?.sign_in_pending === 1 &&
+      !attachments?.length &&
+      looksLikeSignInCode(data.content);
     try {
       // A failed insert rejects the prompt, so it must not keep the identity either.
       this.repository.transaction(() => {
         const participant = this.storeAdmittedIdentity(data);
+        if (holdsSignInCode) this.repository.setSignInPending(false);
         this.messageRepository.createMessageWithAttachments(
           {
             id: messageId,
@@ -1003,7 +1011,8 @@ export class SessionMessageQueue {
                 : (participant.canonical_user_id ?? null),
             admittedCanonicalUserId: data.admittedCanonicalUserId,
             mcpEligible: data.mcpEligible,
-            content: data.content,
+            content: holdsSignInCode ? SIGN_IN_CODE_PLACEHOLDER : data.content,
+            signInCode: holdsSignInCode ? data.content : null,
             source: data.source,
             model: messageModel,
             reasoningEffort: messageReasoningEffort,

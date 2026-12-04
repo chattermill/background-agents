@@ -183,6 +183,9 @@ async def test_first_session_signs_in_then_runs_the_stashed_request(tmp_path, ag
         assert "Confirm it under Settings > Accounts" in prompt
         assert first_events[-1]["type"] == "step_finish"
         assert credentials.fetched == []
+        # The control plane hears a code is coming before the link is shown.
+        types = [event["type"] for event in first_events]
+        assert types.index("sign_in_pending") < types.index("token")
 
         second, events = await _run(harness, "4/0AfakeAuthorizationCode123", "m2")
     finally:
@@ -210,6 +213,8 @@ async def test_rejected_code_shows_a_new_link_and_keeps_the_request(tmp_path, ag
         assert outcome.success
         assert "Google did not accept that code. Try again with a new link." in _text(events)
         assert "https://accounts.google.com/" in _text(events)
+        # A new link means another code to keep out of the transcript.
+        assert [event["type"] for event in events].count("sign_in_pending") == 1
         outcome, events = await _run(harness, "4/0AsecondAttemptCode1234", "m3")
     finally:
         await harness.close()

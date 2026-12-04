@@ -67,6 +67,11 @@ export class SandboxRuntimeEventHandler {
     this.applySessionTitleUpdate(event.title, { onlyIfUnset: true });
   }
 
+  /** The harness posted a sign-in link; the owner's code-shaped reply is held out of history. */
+  handleSignInPending(): void {
+    this.repository.setSignInPending(true);
+  }
+
   async handleReady(
     event: Extract<SandboxEvent, { type: "ready" }>,
     context: SandboxEventContext

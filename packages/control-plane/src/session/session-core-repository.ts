@@ -236,6 +236,14 @@ export class SessionCoreRepository {
     );
   }
 
+  /** Record whether the harness is waiting for an in-session sign-in code. */
+  setSignInPending(pending: boolean): void {
+    this.sql.exec(
+      `UPDATE session SET sign_in_pending = ? WHERE id = (SELECT id FROM session LIMIT 1)`,
+      pending ? 1 : 0
+    );
+  }
+
   markBudgetExhausted(updatedAt: number): void {
     this.sql.exec(
       `UPDATE session SET budget_exhausted = 1, updated_at = ?

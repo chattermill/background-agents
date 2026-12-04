@@ -268,6 +268,12 @@ const nonArtifactSandboxEventSchemas = [
     type: z.literal("session_title"),
     title: z.string(),
   }),
+  // The harness is waiting for a sign-in code (Antigravity's in-session Google
+  // sign-in). The control plane keeps the owner's next code-shaped message out
+  // of the transcript. Critical (ack'd) on the bridge side.
+  sandboxEventBaseSchema.extend({
+    type: z.literal("sign_in_pending"),
+  }),
   // The bridge's answer to the `snapshot` command; carries the agent session
   // id so the snapshot can be resumed. Critical (ack'd) on the bridge side.
   sandboxEventBaseSchema.extend({
