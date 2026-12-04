@@ -297,12 +297,13 @@ async function handleSignedInCredential(
   // identity: other users are never consulted, and until the owner confirms
   // the account it is labelled by the session and time it came from, with the
   // address shown only as a claim. Anything the harness sends, other code in
-  // the sandbox can send too, so an upload never replaces, re-activates,
-  // rebinds or archives any account; that would let in-sandbox code
-  // substitute another credential into the owner's sessions or remove their
-  // own pending sign-in. Pending accounts are named by session, so several
-  // may report the same address without blocking each other; the owner
-  // confirms one from their own browser, which retires the rest.
+  // the sandbox can send too, so an upload touches only its own session: it
+  // replaces that session's earlier pending sign-in and binds the new one, but
+  // never replaces, re-activates, rebinds or archives an account that belongs
+  // to another session or that the owner confirmed. Pending accounts are
+  // named by session, so several may report the same address without blocking
+  // each other; the owner confirms one from their own browser, which retires
+  // the rest.
   const reportedEmail = file.email ? file.email.slice(0, DISPLAY_NAME_MAX_LENGTH) : null;
   if (reportedEmail) {
     const confirmed = (await accounts.list(provider)).find(
@@ -323,6 +324,7 @@ async function handleSignedInCredential(
   let written: boolean;
   try {
     const statements = [
+      accounts.bindArchivePendingFromSession(provider, sessionId, ownerUserId, now),
       accounts.bindCreate({
         id: accountId,
         provider,
@@ -349,7 +351,7 @@ async function handleSignedInCredential(
     written = results[results.length - 1].meta.changes === 1;
   } catch (cause) {
     if (!/constraint/i.test(cause instanceof Error ? cause.message : String(cause))) throw cause;
-    // The same session signed in twice within a second; the retry gets a new label.
+    // Two uploads from one session raced on its label; neither replaced the other.
     written = false;
   }
   if (!written) {

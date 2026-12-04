@@ -495,7 +495,7 @@ describe("in-session Google sign-in", () => {
     expect(response.status).toBe(200);
     const own = await response.json<{ accountId: string }>();
 
-    // An upload never archives: both wait, each named by its own session.
+    // An upload never archives another session's: both wait, each named by its own session.
     const store = new ModelProviderAccountStore(env.DB);
     const pending = await Promise.all(
       [stray, own].map(({ accountId }) => store.getById(accountId))
@@ -511,6 +511,26 @@ describe("in-session Google sign-in", () => {
       status: "active",
     });
     expect((await confirmAccount(stray.accountId)).status).toBe(404);
+  });
+
+  it("keeps one pending sign-in per session, bound to the latest upload", async () => {
+    const name = `agy-repeat-${Date.now()}`;
+    await antigravitySession(name);
+    const ids: string[] = [];
+    for (const refresh of ["1//first", "1//second", "1//third"]) {
+      const response = await uploadCredential(
+        name,
+        JSON.stringify({ secret: credentialFile(`${refresh}@example.com`, refresh) })
+      );
+      expect(response.status).toBe(200);
+      ids.push((await response.json<{ accountId: string }>()).accountId);
+    }
+
+    const store = new ModelProviderAccountStore(env.DB);
+    const accounts = await Promise.all(ids.map((id) => store.getById(id)));
+    expect(accounts.map((account) => account?.archivedAt === null)).toEqual([false, false, true]);
+    expect(await store.getPendingConfirmationSessionId(ids[2])).toBe(name);
+    expect((await confirmAccount(ids[0])).status).toBe(404);
   });
 
   it.each(["active", "disabled", "reconnect_required"] as const)(

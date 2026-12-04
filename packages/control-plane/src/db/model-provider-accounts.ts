@@ -118,6 +118,27 @@ export class ModelProviderAccountStore {
    * the same batch, while the confirmed account still carries the address.
    * Only the owner's own confirmation calls this; an upload never archives.
    */
+  /**
+   * Archive the unconfirmed sign-ins a session uploaded before, so a session
+   * holds at most one. Only that session's own pending accounts are touched.
+   */
+  bindArchivePendingFromSession(
+    provider: string,
+    sessionId: string,
+    ownerUserId: string,
+    now = Date.now()
+  ): SqlStatement {
+    return this.db
+      .prepare(
+        `UPDATE model_provider_accounts
+         SET archived_at = ?, updated_by = ?, updated_at = ?,
+             lifecycle_version = lifecycle_version + 1
+         WHERE provider = ? AND created_by = ? AND pending_confirmation_session_id = ?
+           AND archived_at IS NULL AND status = 'disabled'`
+      )
+      .bind(now, ownerUserId, now, provider, ownerUserId, sessionId);
+  }
+
   bindArchiveOtherPendingWithSameReport(
     confirmedId: string,
     ownerUserId: string,
@@ -128,11 +149,11 @@ export class ModelProviderAccountStore {
         `UPDATE model_provider_accounts
          SET archived_at = ?, updated_by = ?, updated_at = ?,
              lifecycle_version = lifecycle_version + 1
-         WHERE id != ? AND created_by = ? AND archived_at IS NULL
+         WHERE id != ? AND created_by = ? AND archived_at IS NULL AND status = 'disabled'
            AND pending_confirmation_session_id IS NOT NULL
            AND reported_email = (
              SELECT reported_email FROM model_provider_accounts
-             WHERE id = ? AND created_by = ? AND archived_at IS NULL
+             WHERE id = ? AND created_by = ? AND archived_at IS NULL AND status = 'disabled'
                AND pending_confirmation_session_id IS NOT NULL
            )
            AND provider = (SELECT provider FROM model_provider_accounts WHERE id = ?)`
