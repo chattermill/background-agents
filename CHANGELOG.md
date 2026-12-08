@@ -2,6 +2,101 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
+## December 7, 2026
+
+**Clearer provider connections.** Connections show which account they are and who connected them,
+and the legacy scoped OAuth refresh is removed.
+
+**Upgrade note (provider cleanup).** `OPENAI_OAUTH_*` and `XAI_OAUTH_*` secrets are no longer read;
+after upgrading, run the secret migration in Settings > Migrations and reconnect accounts that used
+scoped secrets.
+
+**Amazon Bedrock model provider.** Run Amazon Ergo and Nova models on OpenCode with a Bedrock API
+key or the sandbox's AWS default credentials.
+
+**Upgrade note (Amazon Bedrock).** `AWS_BEARER_TOKEN_BEDROCK` and `AWS_BEDROCK_REGION` are now
+reserved, and scoped secrets with these names stop applying.
+
+**Sync model catalog (3 removals, 6 additions).** Adds new OpenCode models and new Google Vertex AI
+models; retired models map to their replacements.
+
+**Start a GitHub review from a comment.** Comment `/oi-review` on a pull request to ask the bot for
+a fresh review. See [GitHub integration](docs/integrations/GITHUB.md#supported-workflows).
+
+## December 5, 2026
+
+**Google Vertex AI model provider.** Run Claude and Gemini models on OpenCode from your own Google
+Cloud project, with a service account or keyless Application Default Credentials.
+
+**Upgrade note (Google Vertex AI).** `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION`,
+`GOOGLE_VERTEX_CREDENTIALS_JSON`, and `GOOGLE_VERTEX_LABELS_JSON` are now reserved, and scoped
+secrets with these names stop applying. Connect Vertex under **Settings > Model Providers** instead.
+
+**Chrome DevTools CLI in sandboxes.** Agents can profile pages and run Lighthouse.
+
+**Slack and Linear classification through Model Providers.** The model that picks a repository for a
+Slack message or Linear issue is now the **Classification model** in **Settings > Integrations >
+Slack** and **Linear**, and it runs in the control plane on an API key connected under **Settings >
+Model Providers**. Anthropic and OpenAI models are supported; a subscription does not count. See
+[Slack](packages/docs/content/docs/integrations/slack.mdx#classification-model) and
+[Model providers](packages/docs/content/docs/models/provider-accounts.mdx).
+
+**Upgrade note (classification).**
+
+1. Connect an API key for the classification model's provider under **Settings > Model Providers**.
+2. Pick a **Classification model** in **Settings > Integrations > Slack** and in **Linear**. Saving
+   either integration's settings now requires one. Until it is picked, the bots ask the user for the
+   repository and post a notice for an administrator.
+3. The deploy-time classifier settings are removed: `ANTHROPIC_API_KEY`,
+   `CLASSIFICATION_ANTHROPIC_API_KEY`, `CLASSIFICATION_OPENAI_API_KEY`,
+   `CLASSIFICATION_BEDROCK_API_KEY`, `CLASSIFICATION_MODEL`, and `CLASSIFICATION_REASONING_EFFORT`.
+   The Cloudflare deploy deletes the `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and `BEDROCK_API_KEY`
+   secrets from the Slack and Linear bot Workers. Delete the old values from `deploy.env` and from
+   your GitHub secrets and variables.
+4. Classification through Amazon Bedrock is unavailable until Bedrock support lands. Deployments
+   that set `CLASSIFICATION_MODEL=bedrock/...` should pick an Anthropic or OpenAI model, or the bots
+   ask for the repository each time.
+
+## December 4, 2026
+
+**Models only from connected providers.** Sessions, child sessions, automations, integration
+defaults, and prompts accept a model only when its provider is connected under **Settings > Model
+Providers** in a way the session's harness can use: an API key, or a subscription account the
+harness supports (OpenCode, for example, uses Anthropic only through an API key). Other models are
+refused with `provider_not_connected`.
+
+**Upgrade note (legacy OpenAI and xAI OAuth).** Global `OPENAI_OAUTH_*` and `XAI_OAUTH_*` secrets do
+not count as a connection, so OpenAI and xAI sessions and automation runs on them are refused after
+this upgrade. Run the migration in **Settings > Migrations** (**Preview** first): it turns global
+legacy OAuth secrets into subscription accounts and deletes the secrets. Repository and environment
+scoped OAuth secrets are not migrated; reconnect those accounts under Model Providers.
+
+**Connect LLM providers in Settings.** Connect each model provider with a subscription or an API key
+under **Settings > Model Providers**. See
+[Model providers](packages/docs/content/docs/models/provider-accounts.mdx).
+
+**One default connection per provider.** The separate unattended setting is replaced by a single
+default connection (a subscription account or an API key); providers that used the API key for
+unattended sessions keep using it once a key is connected.
+
+**Provider API keys are no longer scoped secrets.** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`XAI_API_KEY`, `OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, `ZHIPU_API_KEY`, and `KIMI_API_KEY` are
+reserved: global, team, repository, and environment secrets can no longer use them, and existing
+ones are ignored.
+
+**Removed deploy-time Anthropic key.** The Terraform `anthropic_api_key` variable, the Modal
+`llm-api-keys` secret, `TF_VAR_anthropic_api_key`, and the AWS control plane `ANTHROPIC_API_KEY`
+secret are no longer used; Terraform does not delete an existing Modal `llm-api-keys` secret, so
+remove that leftover secret from Modal yourself. Slack and Linear classifier keys
+(`CLASSIFICATION_*` and the bot `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` bindings) are unchanged in this
+release.
+
+**Upgrade note.** Remove `anthropic_api_key` from your `terraform.tfvars` and workflows, then
+re-enter the Anthropic key under **Settings > Model Providers**. For keys saved as scoped secrets,
+an administrator can run the migration once from **Settings > Migrations** (**Preview** shows the
+result first). It copies them into the provider store with the global value winning, reports and
+skips conflicting scoped values, and deletes the originals that migrated.
+
 ## December 3, 2026
 
 **Simplified MCP server setup.** A remote MCP server that uses each user's OAuth connection now
@@ -449,8 +544,9 @@ them when a draft is marked ready without a new push. See
 
 **Classify on Amazon Bedrock.** The Slack and Linear target classifiers can call Claude through
 Amazon Bedrock. Set `classification_model` to `bedrock/<aws-region>/<inference-profile-id>` and
-`classification_bedrock_api_key`; no Anthropic key is needed. Coding sessions are unchanged. See
-[Classify on Amazon Bedrock](docs/GETTING_STARTED.md#classify-on-amazon-bedrock-optional).
+`classification_bedrock_api_key`; no Anthropic key is needed. Coding sessions are unchanged.
+(Removed in the December 5, 2026 release; see
+[Slack and Linear Classification](docs/GETTING_STARTED.md#slack-and-linear-classification).)
 
 **Slack model and target safeguards.** A new Slack request whose model has been disabled is refused
 with recovery steps in the thread instead of running on a different model, and App Home marks a

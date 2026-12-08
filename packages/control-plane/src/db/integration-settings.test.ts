@@ -1,5 +1,5 @@
 import { TEST_MODELS } from "@open-inspect/shared/models";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_SESSION_INSTRUCTIONS_LENGTH,
   MAX_SLACK_ROUTING_KEYWORD_LENGTH,
@@ -12,6 +12,16 @@ import {
   resolveSlackSettings,
   supportsEnvironmentSettings,
 } from "./integration-settings";
+
+const providerSelectionMocks = vi.hoisted(() => ({
+  parseAndValidateProviderSelections: vi.fn(async (_db: unknown, value: unknown) => value),
+}));
+vi.mock("../model-provider-accounts/provider-selections", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  parseAndValidateProviderSelections: providerSelectionMocks.parseAndValidateProviderSelections,
+}));
+
+const ACCOUNT_ID = "a".repeat(32);
 
 type GlobalRow = {
   integration_id: string;
@@ -297,6 +307,27 @@ describe("IntegrationSettingsStore", () => {
 
       const result = await store.getGlobal("github");
       expect(result?.defaults?.allowedTriggerUsers).toEqual(["alice", "bob"]);
+    });
+
+    it("normalizes defaults.additionalTriggerUsers alongside allowedTriggerUsers", async () => {
+      await store.setGlobal("github", {
+        defaults: {
+          allowedTriggerUsers: ["Alice"],
+          additionalTriggerUsers: [" My-App[bot] "],
+        },
+      });
+
+      const result = await store.getGlobal("github");
+      expect(result?.defaults?.allowedTriggerUsers).toEqual(["alice"]);
+      expect(result?.defaults?.additionalTriggerUsers).toEqual(["my-app[bot]"]);
+    });
+
+    it("rejects non-array defaults.additionalTriggerUsers", async () => {
+      await expect(
+        store.setGlobal("github", {
+          defaults: { additionalTriggerUsers: "my-app[bot]" as unknown as string[] },
+        })
+      ).rejects.toThrow(IntegrationSettingsValidationError);
     });
 
     it("normalizes only explicitly configured Autofix settings", async () => {
@@ -1791,5 +1822,372 @@ describe("IntegrationSettingsStore", () => {
       expect(resolveSlackSettings({ mentionsPolicy: "strip" }).mentionsPolicy).toBe("strip");
       expect(resolveSlackSettings({ mentionsPolicy: "escape" }).mentionsPolicy).toBe("escape");
     });
+  });
+});
+
+describe("IntegrationSettingsStore connection checks", () => {
+  let db: FakeD1Database;
+  let store: IntegrationSettingsStore;
+  const noopOnly = {
+    providerConnections: [{ id: "noop" as const, apiKey: true, subscription: false }],
+  };
+  const anthropicSubscription = {
+    providerConnections: [{ id: "anthropic" as const, apiKey: false, subscription: true }],
+  };
+
+  beforeEach(() => {
+    db = new FakeD1Database();
+    store = new IntegrationSettingsStore(db as unknown as D1Database);
+    providerSelectionMocks.parseAndValidateProviderSelections.mockClear();
+  });
+
+  it("rejects a new default model whose provider is not connected", async () => {
+    const rejection = store.setGlobal(
+      "github",
+      { defaults: { model: "anthropic/claude-sonnet-5-5" } },
+      noopOnly
+    );
+    await expect(rejection).rejects.toBeInstanceOf(IntegrationSettingsValidationError);
+    await expect(rejection).rejects.toMatchObject({
+      code: "provider_not_connected",
+      message: expect.stringContaining("Anthropic"),
+    });
+    await expect(
+      store.setRepoSettings(
+        "linear",
+        "acme/app",
+        { model: "anthropic/claude-sonnet-5-5" },
+        noopOnly
+      )
+    ).rejects.toMatchObject({ code: "provider_not_connected" });
+    await expect(
+      store.setGlobal("slack", { defaults: { model: TEST_MODELS.default } }, noopOnly)
+    ).resolves.toBeUndefined();
+  });
+
+  it("keeps an unchanged default model whose provider was disconnected since", async () => {
+    await store.setGlobal("github", { defaults: { model: "anthropic/claude-sonnet-5-5" } });
+    await expect(
+      store.setGlobal(
+        "github",
+        { defaults: { model: "claude-sonnet-5-5", autoReviewOnOpen: false } },
+        noopOnly
+      )
+    ).resolves.toBeUndefined();
+  });
+
+  it("skips the connection check when the caller does not supply the status", async () => {
+    await expect(
+      store.setGlobal("github", { defaults: { model: "anthropic/claude-sonnet-5-5" } })
+    ).resolves.toBeUndefined();
+  });
+
+  it("validates new provider selections and stores them", async () => {
+    const providerSelections = { anthropic: { mode: "provider_account", accountId: ACCOUNT_ID } };
+    await store.setGlobal("slack", {
+      defaults: { harness: "claude", model: TEST_MODELS.default, providerSelections },
+    } as never);
+    expect(providerSelectionMocks.parseAndValidateProviderSelections).toHaveBeenCalledWith(
+      expect.anything(),
+      providerSelections
+    );
+    expect((await store.getGlobal("slack"))?.defaults?.providerSelections).toEqual(
+      providerSelections
+    );
+  });
+
+  it("rejects an account the integration's harness cannot use", async () => {
+    await expect(
+      store.setGlobal("github", {
+        defaults: {
+          providerSelections: { anthropic: { mode: "provider_account", accountId: ACCOUNT_ID } },
+        },
+      })
+    ).rejects.toThrow("OpenCode harness cannot use a connected Claude account");
+    await expect(
+      store.setGlobal("linear", {
+        defaults: {
+          harness: "claude",
+          model: TEST_MODELS.default,
+          providerSelections: { anthropic: { mode: "provider_account", accountId: ACCOUNT_ID } },
+        },
+      })
+    ).resolves.toBeUndefined();
+  });
+
+  it("reports a removed pinned account as a validation error", async () => {
+    const { ProviderAccountSelectionPolicyError } =
+      await import("../model-provider-accounts/selection-policy");
+    providerSelectionMocks.parseAndValidateProviderSelections.mockRejectedValueOnce(
+      new ProviderAccountSelectionPolicyError("Selected openai provider account was not found", 404)
+    );
+    await expect(
+      store.setRepoSettings("github", "acme/app", {
+        providerSelections: { openai: { mode: "provider_account", accountId: ACCOUNT_ID } },
+      })
+    ).rejects.toThrow(IntegrationSettingsValidationError);
+  });
+
+  it("does not revalidate unchanged selections", async () => {
+    const providerSelections = { openai: { mode: "api_key" as const } };
+    await store.setGlobal("github", { defaults: { providerSelections } });
+    providerSelectionMocks.parseAndValidateProviderSelections.mockClear();
+    await store.setGlobal("github", { defaults: { providerSelections, autoReviewOnOpen: true } });
+    expect(providerSelectionMocks.parseAndValidateProviderSelections).not.toHaveBeenCalled();
+  });
+
+  it("checks a new model against the harness that runs it", async () => {
+    // OpenCode (the built-in harness) reaches Anthropic only through an API key.
+    await expect(
+      store.setGlobal(
+        "github",
+        { defaults: { model: "anthropic/claude-sonnet-5-5" } },
+        anthropicSubscription
+      )
+    ).rejects.toMatchObject({ code: "provider_not_connected" });
+    await expect(
+      store.setGlobal(
+        "github",
+        { defaults: { harness: "claude", model: "anthropic/claude-sonnet-5-5" } },
+        anthropicSubscription
+      )
+    ).resolves.toBeUndefined();
+    // A repo without its own harness runs on the stored global harness (Claude here).
+    await expect(
+      store.setRepoSettings(
+        "github",
+        "acme/app",
+        { model: "anthropic/claude-sonnet-5-5" },
+        anthropicSubscription
+      )
+    ).resolves.toBeUndefined();
+  });
+
+  it("rechecks an unchanged model when the harness changes", async () => {
+    await store.setGlobal("github", {
+      defaults: { harness: "claude", model: "anthropic/claude-sonnet-5-5" },
+    });
+    await expect(
+      store.setGlobal(
+        "github",
+        { defaults: { harness: "opencode", model: "anthropic/claude-sonnet-5-5" } },
+        anthropicSubscription
+      )
+    ).rejects.toMatchObject({ code: "provider_not_connected" });
+  });
+
+  it("fits repo pins to the stored global harness when the repo sets none", async () => {
+    const pin = { anthropic: { mode: "provider_account" as const, accountId: ACCOUNT_ID } };
+    // Global harness OpenCode (built-in default): a Claude account pin cannot run.
+    await expect(
+      store.setRepoSettings("github", "acme/app", { providerSelections: pin })
+    ).rejects.toThrow("OpenCode harness cannot use a connected Claude account");
+    await store.setGlobal("github", {
+      defaults: { harness: "claude", model: "anthropic/claude-sonnet-5-5" },
+    });
+    await expect(
+      store.setRepoSettings("github", "acme/app", { providerSelections: pin })
+    ).resolves.toBeUndefined();
+    await store.setGlobal("linear", {
+      defaults: { harness: "codex", model: TEST_MODELS.codex },
+    });
+    // Codex does not run Anthropic, so the pin is unreachable rather than invalid.
+    await expect(
+      store.setRepoSettings("linear", "acme/app", { providerSelections: pin })
+    ).resolves.toBeUndefined();
+  });
+
+  it("keeps provider selections global-only for Slack", async () => {
+    await expect(
+      store.setRepoSettings("slack", "acme/app", {
+        providerSelections: { openai: { mode: "api_key" } },
+      } as never)
+    ).rejects.toThrow(IntegrationSettingsValidationError);
+  });
+});
+
+describe("IntegrationSettingsStore classificationModel", () => {
+  let db: FakeD1Database;
+  let store: IntegrationSettingsStore;
+  const noopKey = { id: "noop" as const, apiKey: true, subscription: false };
+  const required = { providerConnections: [noopKey], requireClassificationModel: true };
+
+  beforeEach(() => {
+    db = new FakeD1Database();
+    store = new IntegrationSettingsStore(db as unknown as D1Database);
+  });
+
+  it.each(["slack", "linear"] as const)(
+    "requires it on %s global saves when asked, also without defaults",
+    async (integration) => {
+      for (const settings of [{}, { defaults: {} }, { defaults: { classificationModel: " " } }]) {
+        await expect(store.setGlobal(integration, settings, required)).rejects.toMatchObject({
+          code: "classification_model_required",
+          message: expect.stringContaining("classification model"),
+        });
+      }
+      await store.setGlobal(
+        integration,
+        { defaults: { classificationModel: TEST_MODELS.default } },
+        required
+      );
+      expect((await store.getGlobal(integration))?.defaults).toEqual({
+        classificationModel: TEST_MODELS.default,
+      });
+    }
+  );
+
+  it("does not require it unless asked, and drops a blank value", async () => {
+    await store.setGlobal("slack", { defaults: { classificationModel: "" } });
+    expect((await store.getGlobal("slack"))?.defaults).toEqual({});
+  });
+
+  it("normalizes a bare id and refuses ids outside the catalog or without a client", async () => {
+    await store.setGlobal(
+      "linear",
+      { defaults: { classificationModel: "claude-haiku-5-5" } },
+      {
+        providerConnections: [{ id: "anthropic", apiKey: true, subscription: false }],
+        requireClassificationModel: true,
+      }
+    );
+    expect((await store.getGlobal("linear"))?.defaults?.classificationModel).toBe(
+      "anthropic/claude-haiku-5-5"
+    );
+    await expect(
+      store.setGlobal("slack", { defaults: { classificationModel: "gpt-5.4-mini" } })
+    ).rejects.toMatchObject({ code: "classification_model_unsupported" });
+    await expect(
+      store.setGlobal("slack", { defaults: { classificationModel: "deepseek/deepseek-flash" } })
+    ).rejects.toMatchObject({ code: "classification_model_unsupported" });
+  });
+
+  it("refuses a new model whose provider has only a subscription, explaining why", async () => {
+    await expect(
+      store.setGlobal(
+        "slack",
+        { defaults: { classificationModel: "anthropic/claude-haiku-5-5" } },
+        {
+          providerConnections: [{ id: "anthropic", apiKey: false, subscription: true }],
+          requireClassificationModel: true,
+        }
+      )
+    ).rejects.toMatchObject({
+      code: "provider_not_connected",
+      message: expect.stringContaining("subscriptions can't be used for classification"),
+    });
+  });
+
+  it("checks the connection only when the value changes", async () => {
+    await store.setGlobal("slack", {
+      defaults: { classificationModel: "anthropic/claude-haiku-5-5" },
+    });
+    await expect(
+      store.setGlobal(
+        "slack",
+        {
+          defaults: { classificationModel: "claude-haiku-5-5", mentionsPolicy: "strip" },
+        },
+        required
+      )
+    ).resolves.toBeUndefined();
+    await expect(
+      store.setGlobal("slack", { defaults: { classificationModel: "openai/gpt-6-sol" } }, required)
+    ).rejects.toMatchObject({ code: "provider_not_connected" });
+  });
+
+  it("accepts a retired model with a replacement and stores it as given", async () => {
+    const anthropicKey = {
+      providerConnections: [{ id: "anthropic" as const, apiKey: true, subscription: false }],
+      requireClassificationModel: true,
+    };
+    // Saved before the model was retired: sending it back unchanged must keep working.
+    await store.setGlobal("slack", {
+      defaults: { classificationModel: "anthropic/claude-sonnet-4-5" },
+    });
+    await expect(
+      store.setGlobal(
+        "slack",
+        {
+          defaults: { classificationModel: "anthropic/claude-sonnet-4-5", mentionsPolicy: "strip" },
+        },
+        anthropicKey
+      )
+    ).resolves.toBeUndefined();
+    expect((await store.getGlobal("slack"))?.defaults?.classificationModel).toBe(
+      "anthropic/claude-sonnet-4-5"
+    );
+    // Its replacement's provider must still be connected when it is newly chosen.
+    await expect(
+      store.setGlobal(
+        "linear",
+        { defaults: { classificationModel: "anthropic/claude-sonnet-4-5" } },
+        required
+      )
+    ).rejects.toMatchObject({ code: "provider_not_connected" });
+  });
+
+  it("refuses noop as unsupported when the noop provider is disabled", async () => {
+    await expect(
+      store.setGlobal(
+        "slack",
+        { defaults: { classificationModel: TEST_MODELS.default } },
+        { ...required, noopProviderEnabled: false }
+      )
+    ).rejects.toMatchObject({ code: "classification_model_unsupported" });
+  });
+
+  it("keeps an unchanged stored model that became unsupported saveable (Reset sends it back)", async () => {
+    const noopDisabled = { ...required, noopProviderEnabled: false };
+    // Saved while noop was enabled; noop was disabled afterwards.
+    await store.setGlobal("slack", {
+      defaults: { classificationModel: TEST_MODELS.default, mentionsPolicy: "strip" },
+    });
+    await expect(
+      store.setGlobal(
+        "slack",
+        { defaults: { classificationModel: TEST_MODELS.default } },
+        noopDisabled
+      )
+    ).resolves.toBeUndefined();
+    expect((await store.getGlobal("slack"))?.defaults).toEqual({
+      classificationModel: TEST_MODELS.default,
+    });
+    // A stored id that left the catalog also saves unchanged, but is never newly accepted.
+    (db as unknown as { globalRows: Map<string, GlobalRow> }).globalRows.set("linear", {
+      integration_id: "linear",
+      settings: JSON.stringify({ defaults: { classificationModel: "gpt-5.4-mini" } }),
+      created_at: 1,
+      updated_at: 1,
+    });
+    await expect(
+      store.setGlobal("linear", { defaults: { classificationModel: "gpt-5.4-mini" } }, required)
+    ).resolves.toBeUndefined();
+    await expect(
+      store.setGlobal("slack", { defaults: { classificationModel: "gpt-5.4-mini" } }, required)
+    ).rejects.toMatchObject({ code: "classification_model_unsupported" });
+    await expect(
+      store.setGlobal(
+        "linear",
+        { defaults: { classificationModel: TEST_MODELS.default } },
+        noopDisabled
+      )
+    ).rejects.toMatchObject({ code: "classification_model_unsupported" });
+  });
+
+  it("is global-only", async () => {
+    await expect(
+      store.setRepoSettings("slack", "acme/app", {
+        classificationModel: TEST_MODELS.default,
+      } as never)
+    ).rejects.toThrow(IntegrationSettingsValidationError);
+    await expect(
+      store.setRepoSettings("linear", "acme/app", {
+        classificationModel: TEST_MODELS.default,
+      } as never)
+    ).rejects.toThrow(IntegrationSettingsValidationError);
+    await expect(
+      store.setGlobal("github", { defaults: { classificationModel: TEST_MODELS.default } } as never)
+    ).rejects.toThrow(IntegrationSettingsValidationError);
   });
 });

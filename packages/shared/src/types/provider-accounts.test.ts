@@ -10,12 +10,14 @@ import {
   modelProviderAccountReconnectMethod,
   modelProviderAccountDefaultResponseSchema,
   modelProviderAccountDefaultRequestSchema,
+  modelProviderDefaultApiKeyRequestSchema,
   modelProviderAccountDefaultsResponseSchema,
   modelProviderAccountResponseSchema,
   modelProviderAccountsResponseSchema,
   modelProviderAccountStatusSchema,
   modelProviderSelectionsSchema,
   providerAuthModeSchema,
+  providerAuthSelectionSchema,
   reconnectModelProviderAccountRequestSchema,
   providerDeviceAuthorizationStatusResponseSchema,
   startProviderDeviceAuthorizationRequestSchema,
@@ -28,11 +30,26 @@ const TRANSACTION_ID = "01".repeat(32);
 
 describe("subscription provider registry", () => {
   it("exposes stable provider IDs and display metadata", () => {
-    expect(SUBSCRIPTION_PROVIDER_IDS).toEqual(["openai", "xai", "anthropic", "google"]);
+    expect(SUBSCRIPTION_PROVIDER_IDS).toEqual([
+      "openai",
+      "xai",
+      "anthropic",
+      "google-vertex",
+      "amazon-bedrock",
+      "google",
+    ]);
     expect(SUBSCRIPTION_PROVIDER_DISPLAY_METADATA).toEqual({
       openai: { displayName: "OpenAI", subscriptionName: "ChatGPT" },
       xai: { displayName: "xAI", subscriptionName: "SuperGrok" },
       anthropic: { displayName: "Anthropic", subscriptionName: "Claude" },
+      "google-vertex": {
+        displayName: "Google Vertex AI",
+        subscriptionName: "Google Vertex AI keyless access",
+      },
+      "amazon-bedrock": {
+        displayName: "Amazon Bedrock",
+        subscriptionName: "AWS default credentials",
+      },
       google: { displayName: "Google", subscriptionName: "Google AI" },
     });
   });
@@ -50,13 +67,14 @@ describe("subscription provider registry", () => {
         google: { mode: "provider_account", accountId: ACCOUNT_ID },
       }).success
     ).toBe(true);
+    // A session that signs in has no auth row: only a bound account is ever recorded.
     expect(
-      sessionModelProviderAuthResponseSchema.parse({
+      sessionModelProviderAuthResponseSchema.safeParse({
         providerAuth: [
           { provider: "google", authMode: "harness_sign_in", selectionSource: "sign_in_required" },
         ],
-      }).providerAuth[0].authMode
-    ).toBe("harness_sign_in");
+      }).success
+    ).toBe(false);
     expect(
       connectModelProviderAccountRequestSchema.safeParse({
         provider: "google",
@@ -96,7 +114,6 @@ describe("modelProviderSelectionsSchema", () => {
     for (const selections of [
       { gemini: { mode: "api_key" } },
       { OpenAI: { mode: "api_key" } },
-      { openai: { mode: "api_key", accountId: ACCOUNT_ID } },
       { xai: { mode: "provider_account" } },
       { openai: { mode: "unknown" } },
     ]) {
@@ -114,23 +131,33 @@ describe("provider account write requests", () => {
     ]);
     expect(providerAuthModeSchema.options).toEqual(["provider_account", "api_key"]);
     expect(
+      modelProviderAccountDefaultRequestSchema.parse({ providerAccountId: ACCOUNT_ID })
+    ).toEqual({ providerAccountId: ACCOUNT_ID });
+    expect(
       modelProviderAccountDefaultRequestSchema.safeParse({
         providerAccountId: ACCOUNT_ID,
-        unattendedMode: "legacy_scoped_oauth",
+        unattendedMode: "provider_account",
       }).success
     ).toBe(false);
+    expect(modelProviderDefaultApiKeyRequestSchema.parse({ keyId: ACCOUNT_ID })).toEqual({
+      keyId: ACCOUNT_ID,
+    });
+    expect(modelProviderDefaultApiKeyRequestSchema.safeParse({ keyId: "nope" }).success).toBe(
+      false
+    );
+  });
+
+  it("accepts an API-key selection with or without a key id", () => {
+    expect(providerAuthSelectionSchema.parse({ mode: "api_key" })).toEqual({ mode: "api_key" });
+    expect(providerAuthSelectionSchema.parse({ mode: "api_key", accountId: ACCOUNT_ID })).toEqual({
+      mode: "api_key",
+      accountId: ACCOUNT_ID,
+    });
+    expect(providerAuthSelectionSchema.safeParse({ mode: "api_key", accountId: "x" }).success).toBe(
+      false
+    );
     expect(
-      modelProviderAccountDefaultRequestSchema.parse({
-        providerAccountId: ACCOUNT_ID,
-        unattendedMode: "provider_account",
-      })
-    ).toEqual({ providerAccountId: ACCOUNT_ID, unattendedMode: "provider_account" });
-    expect(
-      modelProviderAccountDefaultRequestSchema.safeParse({
-        providerAccountId: ACCOUNT_ID,
-        unattendedMode: "provider_account",
-        unexpected: true,
-      }).success
+      providerAuthSelectionSchema.safeParse({ mode: "api_key", keyId: ACCOUNT_ID }).success
     ).toBe(false);
   });
 
@@ -267,7 +294,7 @@ describe("provider account response schemas", () => {
           {
             provider: "openai",
             providerAccountId: ACCOUNT_ID,
-            unattendedMode: "provider_account",
+            defaultApiKeyAccountId: null,
             createdBy: "user-1",
             updatedBy: "user-1",
             createdAt: 1,
@@ -281,7 +308,7 @@ describe("provider account response schemas", () => {
         default: {
           provider: "openai",
           providerAccountId: ACCOUNT_ID,
-          unattendedMode: "provider_account",
+          defaultApiKeyAccountId: ACCOUNT_ID,
           createdBy: "user-1",
           updatedBy: "user-1",
           createdAt: 1,
@@ -298,6 +325,12 @@ describe("provider account response schemas", () => {
             providerAccountId: ACCOUNT_ID,
             selectionSource: "explicit",
           },
+        ],
+      }).success
+    ).toBe(true);
+    expect(
+      sessionModelProviderAuthResponseSchema.safeParse({
+        providerAuth: [
           {
             provider: "xai",
             authMode: "legacy_scoped_oauth",
@@ -305,7 +338,7 @@ describe("provider account response schemas", () => {
           },
         ],
       }).success
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("centralizes the legacy reconnect capability", () => {

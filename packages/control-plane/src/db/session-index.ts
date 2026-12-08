@@ -17,10 +17,7 @@ import type { SessionVisibility } from "@open-inspect/shared/types/teams";
 import { visibleSessionsPredicate, type SessionReadScope } from "./session-visibility";
 import { assertD1QueryParameterLimit, MAX_D1_QUERY_PARAMETERS } from "./query-limits";
 import type { TeamsEnforcementMode } from "../authorization/teams-enforcement";
-import {
-  sessionModelProviderAuthSchema,
-  SUBSCRIPTION_PROVIDER_IDS,
-} from "@open-inspect/shared/types/provider-accounts";
+import { sessionModelProviderAuthSchema } from "@open-inspect/shared/types/provider-accounts";
 import type { Pinned } from "../session/pinned";
 import type { SessionSkillManifestInput } from "../session/skill-resolution";
 import {
@@ -197,6 +194,7 @@ interface SessionModelProviderAuthRow {
   provider: string;
   auth_mode: string;
   provider_account_id: string | null;
+  api_key_account_id: string | null;
   selection_source: string;
   inherited_from_session_id: string | null;
 }
@@ -219,6 +217,7 @@ function toProviderAuth(row: SessionModelProviderAuthRow): SessionModelProviderA
     provider: row.provider,
     authMode: row.auth_mode,
     ...(row.provider_account_id ? { providerAccountId: row.provider_account_id } : {}),
+    ...(row.api_key_account_id ? { apiKeyAccountId: row.api_key_account_id } : {}),
     selectionSource: row.selection_source,
   });
   return {
@@ -227,15 +226,6 @@ function toProviderAuth(row: SessionModelProviderAuthRow): SessionModelProviderA
       ? { inheritedFromSessionId: row.inherited_from_session_id }
       : {}),
   };
-}
-
-function isCompleteProviderAuth(providerAuth: readonly SessionModelProviderAuthInput[]): boolean {
-  return (
-    providerAuth.length === SUBSCRIPTION_PROVIDER_IDS.length &&
-    SUBSCRIPTION_PROVIDER_IDS.every((provider) =>
-      providerAuth.some((auth) => auth.provider === provider)
-    )
-  );
 }
 
 function normalizeRepoIdentifier(value: string | null | undefined): string | null {
@@ -287,9 +277,6 @@ export class SessionIndexStore {
       if (providers.has(auth.provider))
         throw new Error(`Duplicate provider auth: ${auth.provider}`);
       providers.add(auth.provider);
-    }
-    if (session.providerAuth && !isCompleteProviderAuth(session.providerAuth)) {
-      throw new Error("Session provider auth snapshot must include every subscription provider");
     }
 
     const sessionStmt = this.db
@@ -350,12 +337,13 @@ export class SessionIndexStore {
       this.db
         .prepare(
           `INSERT INTO session_model_provider_auth (
-             session_id, provider, auth_mode, provider_account_id, selection_source,
-             inherited_from_session_id, created_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?)
+             session_id, provider, auth_mode, provider_account_id, api_key_account_id,
+             selection_source, inherited_from_session_id, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (session_id, provider) DO UPDATE SET
              auth_mode = excluded.auth_mode,
              provider_account_id = excluded.provider_account_id,
+             api_key_account_id = excluded.api_key_account_id,
              selection_source = excluded.selection_source,
              inherited_from_session_id = excluded.inherited_from_session_id,
              created_at = excluded.created_at`
@@ -365,6 +353,7 @@ export class SessionIndexStore {
           auth.provider,
           auth.authMode,
           "providerAccountId" in auth ? auth.providerAccountId : null,
+          "apiKeyAccountId" in auth ? (auth.apiKeyAccountId ?? null) : null,
           auth.selectionSource,
           auth.inheritedFromSessionId ?? null,
           session.createdAt
@@ -546,46 +535,44 @@ export class SessionIndexStore {
     return result;
   }
 
-  private async getProviderAuth(sessionId: string): Promise<SessionModelProviderAuthInput[]> {
+  /** Explicit selections only: a provider without a row uses the default API key. */
+  async getProviderAuth(sessionId: string): Promise<SessionModelProviderAuthInput[]> {
     const result = await this.db
       .prepare(
-        `SELECT provider, auth_mode, provider_account_id, selection_source,
+        `SELECT provider, auth_mode, provider_account_id, api_key_account_id, selection_source,
                 inherited_from_session_id
          FROM session_model_provider_auth
-         WHERE session_id = ? ORDER BY provider`
+         WHERE session_id = ? AND auth_mode <> 'legacy_scoped_oauth' ORDER BY provider`
       )
       .bind(sessionId)
       .all<SessionModelProviderAuthRow>();
     return (result.results ?? []).map(toProviderAuth);
   }
 
-  async getCompleteProviderAuth(sessionId: string): Promise<SessionModelProviderAuthInput[]> {
-    const providerAuth = await this.getProviderAuth(sessionId);
-    if (!isCompleteProviderAuth(providerAuth)) {
-      throw new Error(`Session provider auth snapshot is incomplete for session ${sessionId}`);
-    }
-    return providerAuth;
-  }
-
   /**
    * Bind the account an in-session sign-in produced. The snapshot is otherwise
-   * immutable; this is its one transition, from `harness_sign_in` (or an
-   * earlier sign-in's account, when the user signs in again) to the account.
+   * immutable; this is its one transition, from no row (the session had
+   * nothing bound and its harness signed in) or an earlier sign-in's account,
+   * when the user signs in again, to the account.
    */
   bindSignedInProviderAccount(
     sessionId: string,
     provider: ModelProviderId,
-    providerAccountId: string
+    providerAccountId: string,
+    now: number
   ): SqlStatement {
     return this.db
       .prepare(
-        `UPDATE session_model_provider_auth
-         SET auth_mode = 'provider_account', provider_account_id = ?,
-             selection_source = 'in_session_sign_in', inherited_from_session_id = NULL
-         WHERE session_id = ? AND provider = ?
-           AND auth_mode IN ('harness_sign_in', 'provider_account')`
+        `INSERT INTO session_model_provider_auth (
+           session_id, provider, auth_mode, provider_account_id, selection_source, created_at
+         ) VALUES (?, ?, 'provider_account', ?, 'in_session_sign_in', ?)
+         ON CONFLICT (session_id, provider) DO UPDATE SET
+           provider_account_id = excluded.provider_account_id,
+           selection_source = excluded.selection_source,
+           inherited_from_session_id = NULL
+         WHERE session_model_provider_auth.auth_mode = 'provider_account'`
       )
-      .bind(providerAccountId, sessionId, provider);
+      .bind(sessionId, provider, providerAccountId, now);
   }
 
   async getProviderAuthForProvider(
@@ -594,10 +581,10 @@ export class SessionIndexStore {
   ): Promise<SessionModelProviderAuthInput | null> {
     const row = await this.db
       .prepare(
-        `SELECT provider, auth_mode, provider_account_id, selection_source,
+        `SELECT provider, auth_mode, provider_account_id, api_key_account_id, selection_source,
                 inherited_from_session_id
          FROM session_model_provider_auth
-         WHERE session_id = ? AND provider = ?`
+         WHERE session_id = ? AND provider = ? AND auth_mode <> 'legacy_scoped_oauth'`
       )
       .bind(sessionId, provider)
       .first<SessionModelProviderAuthRow>();

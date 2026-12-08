@@ -1,6 +1,8 @@
 // Integration settings types
 
 import { harnessIdSchema } from "../harnesses";
+import { classificationConfigurationIssueSchema } from "../classification";
+import { modelProviderSelectionsSchema } from "./provider-accounts";
 import { escapeRegExp } from "../regex";
 import { z } from "zod";
 import { teamSettingsSchema } from "./teams";
@@ -68,7 +70,20 @@ export const githubBotSettingsSchema = z.strictObject({
   model: z.string().optional(),
   harness: harnessIdSchema.optional(),
   reasoningEffort: z.string().optional(),
+  /**
+   * How each provider authenticates for sessions this integration starts: a specific
+   * subscription account or API key, per provider. Unset providers use their default
+   * connection under Settings › Model Providers.
+   */
+  providerSelections: modelProviderSelectionsSchema.optional(),
   allowedTriggerUsers: z.array(z.string()).optional(),
+  /**
+   * Logins that may trigger the bot in addition to senders with write access, such as a GitHub
+   * App's bot login: an App is never a repository collaborator, so GitHub reports its permission
+   * as `none`. Applies only while `allowedTriggerUsers` is unset, since an explicit allowlist is
+   * the complete list.
+   */
+  additionalTriggerUsers: z.array(z.string()).optional(),
   codeReviewInstructions: z.string().optional(),
   commentActionInstructions: z.string().optional(),
   autofix: githubAutofixSettingsSchema.optional(),
@@ -121,6 +136,12 @@ export const linearBotSettingsSchema = z.strictObject({
   harness: harnessIdSchema.optional(),
   model: z.string().optional(),
   reasoningEffort: z.string().optional(),
+  /**
+   * How each provider authenticates for sessions this integration starts: a specific
+   * subscription account or API key, per provider. Unset providers use their default
+   * connection under Settings › Model Providers.
+   */
+  providerSelections: modelProviderSelectionsSchema.optional(),
   allowUserPreferenceOverride: z.boolean().optional(),
   allowLabelModelOverride: z.boolean().optional(),
   emitToolProgressActivities: z.boolean().optional(),
@@ -136,6 +157,11 @@ export const DEFAULT_LINEAR_UNBOUND_CHANNELS: LinearUnboundChannels = "workspace
 /** Global Linear defaults include workspace-wide policy that repo overrides cannot change. */
 export const linearBotGlobalSettingsSchema = linearBotSettingsSchema.extend({
   unboundChannels: linearUnboundChannelsSchema.optional(),
+  /**
+   * Model that classifies an issue's repository (global-only). Required on save; a row stored
+   * before it existed still reads, and reports not configured. See `checkClassificationModel`.
+   */
+  classificationModel: z.string().optional(),
 });
 
 export type LinearBotGlobalSettings = z.infer<typeof linearBotGlobalSettingsSchema>;
@@ -536,6 +562,8 @@ export const slackGlobalSettingsSchema = slackRepoSettingsSchema.extend({
   /** Preferred harness for new sessions; see `resolveHarnessForModel`. */
   harness: harnessIdSchema.optional(),
   model: z.string().optional(),
+  /** Per-provider authentication for Slack sessions; see `githubBotSettingsSchema`. */
+  providerSelections: modelProviderSelectionsSchema.optional(),
   mentionsPolicy: z.enum(["allow", "escape", "strip"]).optional(),
   /** Ownership policy for Slack channels without a Team binding (global-only). */
   unboundChannels: slackUnboundChannelsSchema.optional(),
@@ -543,6 +571,11 @@ export const slackGlobalSettingsSchema = slackRepoSettingsSchema.extend({
   routingRules: z.array(slackRoutingRuleSchema.strict()).optional(),
   /** Custom instructions appended to the first prompt of every Slack-initiated session. */
   sessionInstructions: z.string().optional(),
+  /**
+   * Model that classifies a message's launch target (global-only). Required on save; a row stored
+   * before it existed still reads, and reports not configured. See `checkClassificationModel`.
+   */
+  classificationModel: z.string().optional(),
 });
 
 export type SlackGlobalSettings = z.infer<typeof slackGlobalSettingsSchema>;
@@ -691,6 +724,18 @@ export function getIntegrationRepoSettingsSchema(
 ) {
   return integrationSettingsSchemas[integrationId].repo;
 }
+
+/**
+ * Whether an integration whose bot classifies targets (Slack, Linear) is fully configured, returned
+ * as `status` by `GET /integration-settings/{slack,linear}`. `botDeployed` is false when the
+ * deployment runs without that bot, so clients can hide the "not configured" state there.
+ */
+export const integrationConfigurationStatusSchema = z.object({
+  configured: z.boolean(),
+  botDeployed: z.boolean(),
+  issues: z.array(classificationConfigurationIssueSchema),
+});
+export type IntegrationConfigurationStatus = z.infer<typeof integrationConfigurationStatusSchema>;
 
 /** Maps each storage key to types inferred from its runtime schemas. */
 export type IntegrationSettingsMap = {

@@ -98,21 +98,19 @@ branding, updating, and troubleshooting.
 Create accounts on these services before continuing. Rows marked _(optional)_ are only needed for
 the matching optional section:
 
-| Service                                                 | Purpose                                                         |
-| ------------------------------------------------------- | --------------------------------------------------------------- |
-| [Cloudflare](https://dash.cloudflare.com)               | Control plane hosting (+ web app if using Cloudflare platform)  |
-| [Vercel](https://vercel.com) _(optional)_               | Web application hosting (only if `web_platform = "vercel"`)     |
-| [Modal](https://modal.com)                              | Sandbox infrastructure (default `sandbox_provider = "modal"`)   |
-| [GitHub](https://github.com/settings/developers)        | OAuth + repository access                                       |
-| [Anthropic](https://console.anthropic.com) _(optional)_ | Claude API (the Slack/Linear bot classifier's default provider) |
-| [Bedrock](https://aws.amazon.com/bedrock) _(optional)_  | Alternative Claude host for the Slack/Linear bot classifier     |
-| [Daytona](https://app.daytona.io) _(optional)_          | Sandbox infrastructure when `sandbox_provider = "daytona"`      |
-| [Vercel Sandboxes](https://vercel.com) _(optional)_     | Sandbox infrastructure when `sandbox_provider = "vercel"`       |
-| [E2B](https://e2b.dev) _(optional)_                     | Sandbox infrastructure when `sandbox_provider = "e2b"`          |
-| [Boat](https://boat.dev) _(optional)_                   | Sandbox infrastructure when `sandbox_provider = "boat"`         |
-| [Slack](https://api.slack.com/apps) _(optional)_        | Slack bot integration                                           |
-| [Linear](https://linear.app) _(optional)_               | Linear Agent integration                                        |
-| GitHub App Webhooks _(optional)_                        | GitHub bot (PR reviews)                                         |
+| Service                                             | Purpose                                                        |
+| --------------------------------------------------- | -------------------------------------------------------------- |
+| [Cloudflare](https://dash.cloudflare.com)           | Control plane hosting (+ web app if using Cloudflare platform) |
+| [Vercel](https://vercel.com) _(optional)_           | Web application hosting (only if `web_platform = "vercel"`)    |
+| [Modal](https://modal.com)                          | Sandbox infrastructure (default `sandbox_provider = "modal"`)  |
+| [GitHub](https://github.com/settings/developers)    | OAuth + repository access                                      |
+| [Daytona](https://app.daytona.io) _(optional)_      | Sandbox infrastructure when `sandbox_provider = "daytona"`     |
+| [Vercel Sandboxes](https://vercel.com) _(optional)_ | Sandbox infrastructure when `sandbox_provider = "vercel"`      |
+| [E2B](https://e2b.dev) _(optional)_                 | Sandbox infrastructure when `sandbox_provider = "e2b"`         |
+| [Boat](https://boat.dev) _(optional)_               | Sandbox infrastructure when `sandbox_provider = "boat"`        |
+| [Slack](https://api.slack.com/apps) _(optional)_    | Slack bot integration                                          |
+| [Linear](https://linear.app) _(optional)_           | Linear Agent integration                                       |
+| GitHub App Webhooks _(optional)_                    | GitHub bot (PR reviews)                                        |
 
 ### Required Tools
 
@@ -233,55 +231,14 @@ Create an R2 API Token:
    lowercase suffix made of letters, digits, and dashes. Leave it empty for the environment whose
    endpoints use `https://<workspace>--...modal.run`.
 
-### Anthropic (Optional)
+### Slack and Linear Classification
 
-Optional for the core path, which sets `enable_slack_bot = false` and `enable_linear_bot = false` in
-Step 5. The default enables the Slack bot, and its classifier runs on Claude, so the deploy fails
-without this key unless both bots are disabled or `CLASSIFICATION_MODEL` points at an OpenAI or
-Bedrock model. If you enable Slack or Linear later, set either `CLASSIFICATION_ANTHROPIC_API_KEY` or
-`ANTHROPIC_API_KEY` then; prefer the classifier-only key unless you also want a deployment-wide
-sandbox key, because it is never injected into sandboxes. Coding sessions themselves need no key
-here — those model credentials can be added as secrets in the web app after deploying. With Modal, a
-key set in `anthropic_api_key` is also injected into session sandboxes as a deployment-wide default.
-
-1. Go to [Anthropic Console](https://console.anthropic.com)
-2. Create an API key
-3. Note the **API Key** (starts with `sk-ant-`)
-
-#### Classify on Amazon Bedrock (Optional)
-
-The Slack and Linear classifiers can call Claude in Amazon Bedrock instead of the Claude API. This
-setting affects only the classifiers, not coding sessions. The classifiers send Messages API
-requests to the Amazon Bedrock runtime endpoint, `bedrock-runtime.<region>.amazonaws.com`, in the
-Region you choose.
-
-1. Choose any AWS Region where the Claude model is available in Amazon Bedrock. Open the model's
-   card in the Amazon Bedrock console and copy its inference profile ID, such as
-   `us.anthropic.claude-haiku-5-5` or `global.anthropic.claude-haiku-5-5`.
-2. Enable the model for the AWS account once. With an identity that has `aws-marketplace:Subscribe`,
-   `aws-marketplace:Unsubscribe`, and `aws-marketplace:ViewSubscriptions`, open the model in the
-   Amazon Bedrock console model catalog and submit Anthropic's first-time use form. Until AWS
-   finishes setting up access, requests return `AccessDeniedException`, and every classification
-   falls back to asking the user.
-3. In the AWS console, create a long-term Amazon Bedrock API key. Its IAM identity needs
-   `bedrock:InvokeModel` and `bedrock:GetInferenceProfile` on the inference profile,
-   `bedrock:InvokeModel` on the models it routes to, and `bedrock:CallWithBearerToken`.
-4. Record the key's expiry date. AWS recommends long-term keys for exploration only, and each key
-   expires on the date set when you create it. Rotate `CLASSIFICATION_BEDROCK_API_KEY` before that
-   date. Do not use a short-term key. It expires within 12 hours, and after that every
-   classification falls back to asking the user.
-5. Set the model and key in `deploy.env`. The model ID is `bedrock/<aws-region>/` followed by the
-   inference profile ID:
-
-   ```bash
-   CLASSIFICATION_MODEL=bedrock/us-east-1/us.anthropic.claude-haiku-5-5
-   CLASSIFICATION_BEDROCK_API_KEY=<long-term Amazon Bedrock API key>
-   ```
-
-   The classifiers then need no Anthropic key. The deploy checks only the ID's format. Use the
-   inference profile ID. Bedrock rejects the plain ID `anthropic.claude-haiku-4-5` as an invalid
-   identifier, and rejects on-demand requests to some in-Region model IDs, such as
-   `anthropic.claude-haiku-4-5-20251001-v1:0`.
+The Slack and Linear bots use a model to pick the repository for a message or issue. It needs no
+deploy setting. After deploying, connect an Anthropic or OpenAI **API key**, a Google Vertex AI
+service account, or an Amazon Bedrock API key, under **Settings > Model Providers** (a subscription
+does not count), then pick a **Classification model** in **Settings > Integrations > Slack** and
+**Linear**. Until a model is picked, the bots ask the user for the repository and post a notice for
+an admin.
 
 > **Want to use your OpenAI ChatGPT subscription?** See [Using OpenAI Models](OPENAI_MODELS.md) for
 > setup instructions (can be configured after deployment).
@@ -378,8 +335,9 @@ For GitHub sign-in, you should also have:
 The App private key belongs in the control plane, not in a Modal `github-app` secret or a session
 secret. Fresh and restored sandboxes obtain scoped Git credentials from the control plane on demand.
 The optional GitHub bot Worker still needs its own App credential bindings; Terraform supplies them
-when enabled. Modal's `llm-api-keys` and `internal-api` secrets remain required and are provisioned
-by Terraform.
+when enabled. Modal's `internal-api` secret remains required and is provisioned by Terraform. The
+Modal `llm-api-keys` secret is no longer used. Terraform does not delete an existing one, so on
+upgraded installations delete that leftover secret from Modal yourself.
 
 ---
 
@@ -478,10 +436,6 @@ enable_slack_bot  = false
 enable_github_bot = false
 enable_linear_bot = false
 
-# API Keys. Optional: leave blank to add model credentials as secrets in the web
-# app instead. Required only when the Slack/Linear classifier runs on Anthropic.
-anthropic_api_key = ""
-
 # provider_accounts_encryption_key = "existing-key" # Optional override; Terraform generates one
 modal_api_secret = "your-generated-value"
 
@@ -541,13 +495,6 @@ GOOGLE_CLIENT_SECRET=
 # GH_WEBHOOK_SECRET= / GH_BOT_USERNAME=          # e.g. my-app[bot]
 # LINEAR_CLIENT_ID= / LINEAR_CLIENT_SECRET= / LINEAR_WEBHOOK_SECRET=
 
-# Slack/Linear classifier, chosen by CLASSIFICATION_MODEL. An OpenAI model requires
-# CLASSIFICATION_OPENAI_API_KEY; a Bedrock model ("bedrock/<aws-region>/<inference-profile-id>")
-# requires CLASSIFICATION_BEDROCK_API_KEY; an Anthropic model uses
-# CLASSIFICATION_ANTHROPIC_API_KEY, falling back to ANTHROPIC_API_KEY.
-# CLASSIFICATION_MODEL=claude-haiku-5-5
-# CLASSIFICATION_REASONING_EFFORT=low
-
 # Security secrets (from Step 4)
 TOKEN_ENCRYPTION_KEY=your-generated-value
 REPO_SECRETS_ENCRYPTION_KEY=your-generated-value
@@ -574,8 +521,8 @@ settings by their Terraform variable (lowercase, for `terraform.tfvars`) or depl
 
 > **Core path bot settings**: The snippets above deploy with all three bots disabled. Keep
 > `enable_slack_bot = false` explicit: Terraform defaults it to `true`, which requires Slack
-> credentials and an Anthropic (or OpenAI or Bedrock classifier) key. With all three bots off,
-> `anthropic_api_key` is optional. Turn bots on later with the [Slack](#slack-bot-optional),
+> credentials. Model credentials are not Terraform inputs: connect providers under **Settings >
+> Model Providers** after deploying. Turn bots on later with the [Slack](#slack-bot-optional),
 > [Linear](#linear-agent-optional), and [GitHub bot](#github-bot-optional) sections.
 
 ### Choose Sign-In Providers
@@ -806,9 +753,11 @@ reports service liveness, not Owner status.
    they can instead use **Join team** from Teams. Assign Lead to operators who need team-management
    duties. Workspace Owner/Administrator status is not a substitute for joining the team to perform
    non-read actions on its sessions.
-5. Add a model credential in the team's **Secrets** tab, or use **Settings > Secrets** for a global
-   or repository key (e.g. `ANTHROPIC_API_KEY` for Claude). Skip this if a suitable deployment-wide
-   credential is already configured. See [Secrets Management](SECRETS.md).
+5. Connect a model provider under **Settings > Model Providers** (for example an Anthropic API key
+   or a Claude subscription). Skip this if the provider is already connected. A Claude subscription
+   cannot be used by OpenCode (the default harness); select the Claude Agent harness for sessions
+   that use it. Provider keys are installation-wide; the team's **Secrets** tab is for other
+   credentials. See [Secrets Management](SECRETS.md).
 6. Create a session with this team selected, a granted repository, the intended visibility, and a
    model whose credential is configured. Send a prompt and verify sandbox startup, repository
    checkout, and streamed results. Have another team member verify the intended collaboration.
@@ -877,9 +826,9 @@ Two optional settings:
   [Daytona prebuilds](IMAGE_PREBUILD.md#daytona-prebuilds) for the gates an operator should clear
   against their own organization and target before turning it on.
 
-> **Important**: the Daytona provider has no fleet-wide key of its own. Add the key for the models
-> you plan to use — `ANTHROPIC_API_KEY` for Claude — as a **global secret** in Settings > Secrets
-> after deploying. See [Secrets Management](SECRETS.md) for details.
+> **Important**: model credentials are not tied to the sandbox provider. After deploying, connect
+> the providers you plan to use under **Settings > Model Providers**. See
+> [Secrets Management](SECRETS.md) for details.
 
 ### Vercel Sandboxes
 
@@ -906,9 +855,9 @@ the latest created Vercel snapshot at sandbox creation time. The `vercel_base_sn
 is still available as a manual override. See [Vercel Sandbox Provider](VERCEL_SANDBOX_PROVIDER.md)
 for the full runtime, snapshot, and resource configuration model.
 
-> **Important**: the Vercel provider has no fleet-wide key of its own. Add the key for the models
-> you plan to use — `ANTHROPIC_API_KEY` for Claude — as a **global secret** in Settings > Secrets
-> after deploying. See [Secrets Management](SECRETS.md) for details.
+> **Important**: model credentials are not tied to the sandbox provider. After deploying, connect
+> the providers you plan to use under **Settings > Model Providers**. See
+> [Secrets Management](SECRETS.md) for details.
 
 ### E2B
 
@@ -938,9 +887,9 @@ timeout instead.
 For the full runtime, lifecycle, and configuration model, see
 [E2B Sandbox Provider](E2B_SANDBOX_PROVIDER.md).
 
-> **Important**: the E2B provider has no fleet-wide key of its own. Add the key for the models you
-> plan to use — `ANTHROPIC_API_KEY` for Claude — as a **global secret** in Settings > Secrets after
-> deploying. See [Secrets Management](SECRETS.md) for details.
+> **Important**: model credentials are not tied to the sandbox provider. After deploying, connect
+> the providers you plan to use under **Settings > Model Providers**. See
+> [Secrets Management](SECRETS.md) for details.
 
 ### Boat
 
@@ -971,9 +920,9 @@ they set none.
 For the full runtime, lifecycle, and configuration model, see
 [Boat Sandbox Provider](BOAT_SANDBOX_PROVIDER.md).
 
-> **Important**: the Boat provider has no fleet-wide key of its own. Add the key for the models you
-> plan to use — `ANTHROPIC_API_KEY` for Claude — as a **global secret** in Settings > Secrets after
-> deploying. See [Secrets Management](SECRETS.md) for details.
+> **Important**: model credentials are not tied to the sandbox provider. After deploying, connect
+> the providers you plan to use under **Settings > Model Providers**. See
+> [Secrets Management](SECRETS.md) for details.
 
 ### EC2 (AWS-hosted control plane)
 
@@ -1091,11 +1040,10 @@ ENABLE_SERVICE_BINDINGS=false # first deploy only
 ENABLE_SLACK_BOT=true
 SLACK_BOT_TOKEN=xoxb-...
 SLACK_SIGNING_SECRET=your-signing-secret
-CLASSIFICATION_ANTHROPIC_API_KEY=sk-ant-... # Classifier-only; or set ANTHROPIC_API_KEY
 ```
 
-The Slack classifier needs an Anthropic key unless `CLASSIFICATION_MODEL` points at an OpenAI or
-Bedrock model; see [Anthropic (Optional)](#anthropic-optional).
+After deploying, pick a classification model for Slack; see
+[Slack and Linear Classification](#slack-and-linear-classification).
 
 #### Event Subscriptions (Configure After Deployment)
 
@@ -1196,9 +1144,9 @@ Skip this section if you don't need the Linear Agent integration.
    `ENABLE_SERVICE_BINDINGS=false` (first deploy only, because the control plane binds the Linear
    bot before it has code), `ENABLE_LINEAR_BOT=true`, `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`,
    and `LINEAR_WEBHOOK_SECRET` in `deploy.env` and run the Cloudflare deploy. After it succeeds, set
-   `ENABLE_SERVICE_BINDINGS=true` (or remove it) and deploy again. Like Slack, the Linear classifier
-   needs an Anthropic key unless `CLASSIFICATION_MODEL` points at an OpenAI or Bedrock model; see
-   [Anthropic (Optional)](#anthropic-optional).
+   `ENABLE_SERVICE_BINDINGS=true` (or remove it) and deploy again. Like Slack, Linear needs a
+   classification model picked after deploying; see
+   [Slack and Linear Classification](#slack-and-linear-classification).
 
 The app is installed after deployment in [Install the Linear Agent](#install-the-linear-agent).
 Runtime access uses replaceable client-credentials tokens; authorization-code refresh tokens are not
@@ -1480,10 +1428,6 @@ Secrets for credentials:
 | `LINEAR_CLIENT_SECRET`                     | Linear OAuth application client secret (required if Linear enabled)                                                               |
 | `LINEAR_WEBHOOK_SECRET`                    | Linear webhook signing secret (required if Linear enabled)                                                                        |
 | `LINEAR_API_KEY`                           | Optional Linear API key used as a comment-posting fallback                                                                        |
-| `ANTHROPIC_API_KEY`                        | Optional; reaches Modal sandboxes; classifier fallback                                                                            |
-| `CLASSIFICATION_ANTHROPIC_API_KEY`         | Optional classifier-only Anthropic key; never reaches sandboxes                                                                   |
-| `CLASSIFICATION_OPENAI_API_KEY`            | Classifier OpenAI key (required when `CLASSIFICATION_MODEL` is an OpenAI id)                                                      |
-| `CLASSIFICATION_BEDROCK_API_KEY`           | Classifier Amazon Bedrock API key (required when `CLASSIFICATION_MODEL` is a Bedrock id)                                          |
 | `OPENAI_API_KEY`                           | Optional OpenAI API key used when a session selects API-key authentication                                                        |
 | `XAI_API_KEY`                              | Optional xAI API key used when a session selects API-key authentication                                                           |
 | `DEEPSEEK_API_KEY`                         | DeepSeek API key (optional, required only for DeepSeek models)                                                                    |
@@ -1524,18 +1468,6 @@ unless at least one of `ALLOWED_USERS`, `ALLOWED_EMAIL_DOMAINS`, `ALLOWED_EMAILS
 `ALLOWED_GITHUB_ORGS` is set, or `UNSAFE_ALLOW_ALL_USERS` is `true`. Each enabled sign-in provider
 also needs a compatible allowlist; see [Choose Sign-In Providers](#choose-sign-in-providers).
 
-`CLASSIFICATION_MODEL` is an optional Actions **variable**, not a secret — add it under Settings →
-Secrets and variables → Actions → _Variables_ to point the Slack/Linear classifiers at a different
-model (for example `gpt-5.4-mini`). Leave it unset to keep the deploy default. An OpenAI value also
-requires the `CLASSIFICATION_OPENAI_API_KEY` secret, and a Bedrock value
-(`bedrock/<aws-region>/<inference-profile-id>`) requires the `CLASSIFICATION_BEDROCK_API_KEY`
-secret; an Anthropic value is served by `CLASSIFICATION_ANTHROPIC_API_KEY`, falling back to
-`ANTHROPIC_API_KEY`. To keep the classifier key out of Modal sandboxes, set
-`CLASSIFICATION_ANTHROPIC_API_KEY` and leave `ANTHROPIC_API_KEY` unset; sandboxes then take model
-credentials from Open-Inspect's secret store. The optional `CLASSIFICATION_REASONING_EFFORT`
-variable sets the reasoning effort an OpenAI classifier requests (for example `low`); leave it unset
-to use the model's default.
-
 When enabling or upgrading the Linear bot, also enable **Client credentials tokens** on the OAuth
 application in **Linear Settings → API → Applications**. This provider-side setting is not managed
 by Terraform. Existing eligible single-workspace installations transition on their next request
@@ -1557,8 +1489,7 @@ commit this!):
 
 ```
 CLOUDFLARE_API_TOKEN=your-token
-ANTHROPIC_API_KEY=sk-ant-...
-DEEPSEEK_API_KEY=sk-...
+SLACK_BOT_TOKEN=xoxb-...
 # ... add all secrets
 ```
 
@@ -1685,14 +1616,16 @@ Upgrading from a release where Terraform deployed the Workers? See
 Variables that moved to the deploy only produce "undeclared variable" warnings in an old
 `terraform.tfvars`; move their values into `deploy.env`.
 
-### Configure Provider Accounts
+### Configure Model Providers
 
-Open **Settings > Provider Accounts** to add and verify accounts. Setting a provider default changes
-only sessions created afterward; existing sessions remain pinned to legacy scoped OAuth, a specific
-account, or API-key mode. Legacy credentials may coexist during rollout, and the settings page lists
-their locations. Remove them only after dependent legacy-bound sessions are no longer needed.
-Rebuild all sandbox runtime images, templates, and provider snapshots so new sessions use the
-generic broker.
+Open **Settings > Model Providers** to connect providers by API key or subscription, and to verify
+them. Sessions pin the account or key they chose, and a subscription account chosen as the default
+stays pinned to it. Sessions resolved to the default API key without a pinned key follow the current
+default API key when their sandbox starts, so changing that default moves them too. Legacy
+`OPENAI_OAUTH_*`/`XAI_OAUTH_*` secrets are no longer read; after deploying, run the Settings >
+Migrations secret migration to move global ones into Model Providers, and reconnect accounts that
+used repository- or environment-scoped secrets there. Rebuild all sandbox runtime images, templates,
+and provider snapshots so new sessions use the generic broker.
 
 ---
 
@@ -1820,18 +1753,41 @@ If the bot doesn't see the original message when tagged in a thread reply:
 
 ### "Model not found" errors
 
-If sessions fail with "Model not found", the API key for the selected model is missing. Deployments
-that set no fleet-wide key in Terraform supply model credentials as secrets instead:
+If sessions fail with "Model not found", the selected model's provider is not connected. Provider
+API keys are no longer deployment inputs or scoped secrets:
 
-1. Go to **Settings > Secrets** in the web app
-2. Select **All Repositories (Global)** from the scope dropdown
-3. Add the key for your chosen provider (e.g., `ANTHROPIC_API_KEY` for Claude models or
-   `DEEPSEEK_API_KEY` for DeepSeek models, `KIMI_API_KEY` for Kimi Coding Plan models,
-   `ZHIPU_API_KEY` for Z.AI Coding Plan models, or `OPENCODE_API_KEY` for OpenCode Zen and OpenCode
-   Go models)
+1. Go to **Settings > Model Providers** in the web app
+2. On the provider's card (Anthropic, OpenAI, xAI, DeepSeek, OpenCode, and so on), choose **Add API
+   key**
+3. Enter the key and use **Verify** (it checks the key with the provider only for Anthropic, OpenAI,
+   and xAI; other providers are accepted without a check)
 4. Click **Save**
 
-See [Secrets Management](SECRETS.md) for more on global and repository secrets.
+To use a ChatGPT, SuperGrok, or Claude subscription instead, choose **Connect ChatGPT
+subscription**, **Connect SuperGrok subscription**, or **Connect Claude subscription** on the
+provider's card and complete the sign-in. There is no key to enter. See
+[Using OpenAI Models](OPENAI_MODELS.md), [Using Grok](GROK_MODELS.md), and
+[Claude Agent](CLAUDE_AGENT.md).
+
+Provider keys are installation-wide and stored encrypted. See
+[Model providers](../packages/docs/content/docs/models/provider-accounts.mdx) and
+[Secrets Management](SECRETS.md) for the reserved key names.
+
+### Upgrading from deploy-time or scoped provider keys
+
+Earlier releases took the Anthropic key from the `anthropic_api_key` Terraform variable (the Modal
+`llm-api-keys` secret) and provider keys from scoped secrets. Remove `anthropic_api_key` from
+`terraform.tfvars` (and `TF_VAR_anthropic_api_key` from your workflows), then re-enter the key under
+**Settings > Model Providers**. Provider keys saved as global, team, repository, or environment
+secrets are ignored; an administrator can copy them once from **Settings > Migrations**. See the
+[changelog](../CHANGELOG.md) for details.
+
+The Slack and Linear classifier keys (`ANTHROPIC_API_KEY`, `CLASSIFICATION_ANTHROPIC_API_KEY`,
+`CLASSIFICATION_OPENAI_API_KEY`, `CLASSIFICATION_BEDROCK_API_KEY`) and the `CLASSIFICATION_MODEL`
+and `CLASSIFICATION_REASONING_EFFORT` variables are no longer read; the deploy deletes the bots'
+copies. Delete them from `deploy.env` and your GitHub secrets and variables, connect an API key
+under **Settings > Model Providers**, and pick a classification model in Slack and Linear settings
+(see [Slack and Linear Classification](#slack-and-linear-classification)).
 
 ### Vercel provider error when using `web_platform = "cloudflare"`
 

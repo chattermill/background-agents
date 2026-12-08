@@ -5,6 +5,8 @@ import {
   HARNESS_IDS,
   checkHarnessCompatibility,
   filterModelsForHarness,
+  getHarnessesForProvider,
+  getHarnessesForProviderAuth,
   getValidHarnessOrDefault,
   getHarnessReasoningConfig,
   harnessSupportsModel,
@@ -99,12 +101,6 @@ describe("harnessSupportsModel", () => {
 });
 
 describe("harnessSupportsProviderAuth", () => {
-  it("passes resolver-assigned legacy mode through on every harness", () => {
-    expect(harnessSupportsProviderAuth("opencode", "anthropic", "legacy_scoped_oauth")).toBe(true);
-    expect(harnessSupportsProviderAuth("claude", "anthropic", "legacy_scoped_oauth")).toBe(true);
-    expect(harnessSupportsProviderAuth("claude", "openai", "legacy_scoped_oauth")).toBe(true);
-  });
-
   it("only the Claude harness may select an Anthropic provider account", () => {
     expect(harnessSupportsProviderAuth("opencode", "anthropic", "provider_account")).toBe(false);
     expect(harnessSupportsProviderAuth("opencode", "anthropic", "api_key")).toBe(true);
@@ -239,14 +235,41 @@ describe("Codex pinned native compatibility", () => {
       "reasoning_effort"
     );
   });
-  it("permits API keys and connected Settings accounts but not legacy OAuth", () => {
+  it("permits API keys and connected Settings accounts", () => {
     for (const mode of ["api_key", "provider_account"] as const) {
       expect(checkHarnessCompatibility("codex", "openai/gpt-6-sol", { openai: mode })).toBeNull();
     }
-    expect(
-      checkHarnessCompatibility("codex", "openai/gpt-6-sol", { openai: "legacy_scoped_oauth" })
-        ?.code
-    ).toBe("provider_auth");
+  });
+});
+
+describe("getHarnessesForProvider", () => {
+  it("runs the hidden noop provider on every harness", () => {
+    expect(getHarnessesForProvider("noop")).toEqual([...HARNESS_IDS]);
+  });
+
+  it("derives harnesses from the catalog in HARNESS_IDS order", () => {
+    expect(getHarnessesForProvider("anthropic")).toEqual(["opencode", "claude"]);
+    expect(getHarnessesForProvider("openai")).toEqual(["opencode", "codex"]);
+    expect(getHarnessesForProvider("xai")).toEqual(["opencode"]);
+    expect(getHarnessesForProvider("deepseek")).toEqual(["opencode"]);
+  });
+});
+
+describe("getHarnessesForProviderAuth", () => {
+  it("separates subscription from API key support per harness", () => {
+    expect(getHarnessesForProviderAuth("anthropic", "provider_account")).toEqual(["claude"]);
+    expect(getHarnessesForProviderAuth("anthropic", "api_key")).toEqual(["opencode", "claude"]);
+    expect(getHarnessesForProviderAuth("openai", "provider_account")).toEqual([
+      "opencode",
+      "codex",
+    ]);
+    expect(getHarnessesForProviderAuth("xai", "api_key")).toEqual(["opencode"]);
+  });
+
+  it("runs unlisted providers on their API key under every harness that can run them", () => {
+    expect(getHarnessesForProviderAuth("deepseek", "api_key")).toEqual(["opencode"]);
+    expect(getHarnessesForProviderAuth("deepseek", "provider_account")).toEqual([]);
+    expect(getHarnessesForProviderAuth("noop", "api_key")).toEqual([...HARNESS_IDS]);
   });
 });
 
@@ -306,18 +329,12 @@ describe("Antigravity harness", () => {
 
   it("accepts a connected account or an in-session sign-in, never an API key", () => {
     expect(harnessSupportsProviderAuth("antigravity", "google", "provider_account")).toBe(true);
-    expect(harnessSupportsProviderAuth("antigravity", "google", "harness_sign_in")).toBe(true);
     expect(harnessSupportsProviderAuth("antigravity", "google", "api_key")).toBe(false);
-    expect(harnessSupportsProviderAuth("antigravity", "google", "legacy_scoped_oauth")).toBe(false);
-    expect(harnessSupportsProviderAuth("codex", "google", "harness_sign_in")).toBe(false);
-    expect(harnessSupportsProviderAuth("antigravity", "anthropic", "harness_sign_in")).toBe(false);
+    expect(harnessSupportsProviderAuth("codex", "google", "provider_account")).toBe(false);
     expect(
       checkHarnessCompatibility("antigravity", "google/gemini-4-neon", { google: "api_key" })?.code
     ).toBe("provider_auth");
-    expect(
-      checkHarnessCompatibility("antigravity", "google/gemini-4-neon", {
-        google: "harness_sign_in",
-      })
-    ).toBeNull();
+    // No auth row: the session signs in.
+    expect(checkHarnessCompatibility("antigravity", "google/gemini-4-neon", {})).toBeNull();
   });
 });

@@ -33,9 +33,10 @@ import { fetchRuns } from "./run-helpers";
 import { seedEnvironment } from "./ownership-test-helpers";
 
 const SUBSCRIPTION_ACCOUNT_ID = "a".repeat(32);
+const API_KEY_ACCOUNT_ID = "b".repeat(32);
 
-/** An Anthropic subscription account as the installation default, with API keys for automated use. */
-async function seedSubscriptionDefaultWithApiKeyForAutomation() {
+/** An Anthropic subscription account next to an API key that is the provider's default connection. */
+async function seedSubscriptionAndApiKeyDefault() {
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO model_provider_accounts
@@ -43,10 +44,15 @@ async function seedSubscriptionDefaultWithApiKeyForAutomation() {
        VALUES (?, 'anthropic', 'Team plan', 'active', ?, ?, 1, 1)`
     ).bind(SUBSCRIPTION_ACCOUNT_ID, ADMIN, ADMIN),
     env.DB.prepare(
+      `INSERT INTO model_provider_accounts
+         (id, provider, display_name, status, auth_kind, created_by, updated_by, created_at, updated_at)
+       VALUES (?, 'anthropic', 'API key', 'active', 'api_key', ?, ?, 1, 1)`
+    ).bind(API_KEY_ACCOUNT_ID, ADMIN, ADMIN),
+    env.DB.prepare(
       `INSERT INTO model_provider_account_defaults
-         (provider, provider_account_id, unattended_mode, created_by, updated_by, created_at, updated_at)
-       VALUES ('anthropic', ?, 'api_key', ?, ?, 1, 1)`
-    ).bind(SUBSCRIPTION_ACCOUNT_ID, ADMIN, ADMIN),
+         (provider, provider_account_id, default_api_key_account_id, created_by, updated_by, created_at, updated_at)
+       VALUES ('anthropic', ?, ?, ?, ?, 1, 1)`
+    ).bind(API_KEY_ACCOUNT_ID, API_KEY_ACCOUNT_ID, ADMIN, ADMIN),
   ]);
 }
 
@@ -259,7 +265,7 @@ describe("creating a session with a token", () => {
 
     const response = await withToken(token, "/sessions", {
       method: "POST",
-      body: { title: "From a token" },
+      body: { title: "From a token", model: TEST_MODELS.default },
     });
     expect(response.status).toBe(201);
     const { sessionId } = await response.json<{ sessionId: string }>();
@@ -300,7 +306,7 @@ describe("creating a session with a token", () => {
     const selectionFor = async (grant: PermissionId[]) => {
       const response = await withToken(await issueToken(OWNER, grant), "/sessions", {
         method: "POST",
-        body: { title: "Memory", includePersonalMemories: true },
+        body: { title: "Memory", includePersonalMemories: true, model: TEST_MODELS.default },
       });
       expect(response.status).toBe(201);
       const { sessionId } = await response.json<{ sessionId: string }>();
@@ -314,8 +320,8 @@ describe("creating a session with a token", () => {
     ).toBe(OWNER);
   });
 
-  it("follows the workspace's provider policy for automated use", async () => {
-    await seedSubscriptionDefaultWithApiKeyForAutomation();
+  it("uses the provider's default connection like any other session", async () => {
+    await seedSubscriptionAndApiKeyDefault();
     const token = await issueToken(OWNER, ["sessions.create"]);
 
     const response = await withToken(token, "/sessions", {
@@ -324,7 +330,8 @@ describe("creating a session with a token", () => {
     });
     expect(response.status).toBe(201);
     const { sessionId } = await response.json<{ sessionId: string }>();
-    // A token does not show that a person is present, so the subscription account is not used.
+    // The default connection is the API key, not the subscription account, for a token too:
+    // no row is written, and the default key is resolved when the sandbox starts.
     expect(
       await env.DB.prepare(
         `SELECT auth_mode, selection_source FROM session_model_provider_auth
@@ -332,11 +339,11 @@ describe("creating a session with a token", () => {
       )
         .bind(sessionId)
         .first()
-    ).toEqual({ auth_mode: "api_key", selection_source: "unattended_policy" });
+    ).toBeNull();
   });
 
-  it("refuses an explicit provider selection, which would bypass that policy", async () => {
-    await seedSubscriptionDefaultWithApiKeyForAutomation();
+  it("refuses an explicit provider selection, which an automated session may not pin", async () => {
+    await seedSubscriptionAndApiKeyDefault();
     const token = await issueToken(OWNER, ["sessions.create"]);
 
     const response = await withToken(token, "/sessions", {
@@ -390,7 +397,7 @@ describe("creating a session with a token", () => {
       joinPolicy: "invite_only",
     });
     const token = await issueToken(OWNER, ["sessions.create"]);
-    const body = { title: "Team work", teamId: team.id };
+    const body = { title: "Team work", teamId: team.id, model: TEST_MODELS.default };
 
     await expectRefusal(
       await withToken(token, "/sessions", { method: "POST", body }),
@@ -481,7 +488,12 @@ describe("prompting a session with a token", () => {
 
       const created = await withTokenIn(mode, token, "/sessions", {
         method: "POST",
-        body: { title: "Team hand-off", teamId: team.id, visibility: "team" },
+        body: {
+          title: "Team hand-off",
+          teamId: team.id,
+          visibility: "team",
+          model: TEST_MODELS.default,
+        },
       });
       expect(created.status).toBe(201);
       const { sessionId } = await created.json<{ sessionId: string }>();
@@ -588,6 +600,7 @@ describe("automations with a token", () => {
         instructions: "Triage new issues",
         scheduleCron: "0 9 * * *",
         scheduleTz: "UTC",
+        model: TEST_MODELS.default,
       },
     });
     expect(response.status).toBe(201);
@@ -618,6 +631,7 @@ describe("automations with a token", () => {
       instructions: "Run tests",
       scheduleCron: "0 9 * * *",
       scheduleTz: "UTC",
+      model: TEST_MODELS.default,
       environmentIds: ["env_token_target"],
     };
     const withoutUse = await issueToken(OWNER, ["automations.create", "sessions.create"]);

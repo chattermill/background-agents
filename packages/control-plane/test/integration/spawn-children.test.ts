@@ -38,6 +38,10 @@ describe("POST /sessions/:parentId/children — spawn child", () => {
     reasoningEffort?: string | null;
     ownerTeamId?: string | null;
     visibility?: "team" | "workspace" | "private";
+    /** Give the parent an explicit google-vertex snapshot row (lazy provider). */
+    vertexAuth?: boolean;
+    /** Give the parent an explicit amazon-bedrock snapshot row (lazy provider). */
+    bedrockAuth?: boolean;
   }) {
     const parentName = `parent-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const store = new SessionIndexStore(env.DB);
@@ -61,10 +65,24 @@ describe("POST /sessions/:parentId/children — spawn child", () => {
       environmentId: opts?.environmentId ?? null,
       userId: opts?.canonicalUserId ?? null,
       providerAuth: [
-        { provider: "openai", authMode: "legacy_scoped_oauth", selectionSource: "legacy_fallback" },
-        { provider: "xai", authMode: "legacy_scoped_oauth", selectionSource: "legacy_fallback" },
-        { provider: "anthropic", authMode: "api_key", selectionSource: "api_key_fallback" },
-        { provider: "google", authMode: "harness_sign_in", selectionSource: "harness_fallback" },
+        ...(opts?.bedrockAuth
+          ? [
+              {
+                provider: "amazon-bedrock" as const,
+                authMode: "api_key" as const,
+                selectionSource: "explicit",
+              },
+            ]
+          : []),
+        ...(opts?.vertexAuth
+          ? [
+              {
+                provider: "google-vertex" as const,
+                authMode: "api_key" as const,
+                selectionSource: "explicit",
+              },
+            ]
+          : []),
       ],
       createdAt: now,
       updatedAt: now,
@@ -77,7 +95,7 @@ describe("POST /sessions/:parentId/children — spawn child", () => {
       ...(opts?.userId != null && { userId: opts.userId }),
       ...(opts?.canonicalUserId != null && { canonicalUserId: opts.canonicalUserId }),
       ...(opts?.scmLogin != null && { scmLogin: opts.scmLogin }),
-      ...(opts?.model != null && { model: opts.model }),
+      model: opts?.model ?? TEST_MODELS.default,
       ...(opts?.reasoningEffort != null && { reasoningEffort: opts.reasoningEffort }),
     });
 
@@ -556,6 +574,66 @@ describe("POST /sessions/:parentId/children — spawn child", () => {
     expect(child?.automationRunId).toBe("run-1");
   });
 
+  it.each([
+    { vertexAuth: false, expected: null },
+    {
+      vertexAuth: true,
+      expected: { authMode: "api_key", selectionSource: "explicit" },
+    },
+  ])(
+    "inherits a google-vertex row only when the parent has one (vertexAuth=$vertexAuth)",
+    async ({ vertexAuth, expected }) => {
+      const { parentName, sandboxToken, store } = await setupParent({ vertexAuth });
+      const res = await SELF.fetch(`https://test.local/sessions/${parentName}/children`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${sandboxToken}` },
+        body: JSON.stringify({ title: "Child", prompt: "Inherit provider auth" }),
+      });
+      expect(res.status).toBe(201);
+      const { sessionId } = await res.json<{ sessionId: string }>();
+      const row = await store.getProviderAuthForProvider(sessionId, "google-vertex");
+      if (expected === null) {
+        expect(row).toBeNull();
+      } else {
+        expect(row).toMatchObject({ ...expected, inheritedFromSessionId: parentName });
+      }
+      // Only the parent's own rows are inherited.
+      await expect(store.getProviderAuth(sessionId)).resolves.toHaveLength(
+        expected === null ? 0 : 1
+      );
+    }
+  );
+
+  it.each([
+    { bedrockAuth: false, expected: null },
+    {
+      bedrockAuth: true,
+      expected: { authMode: "api_key", selectionSource: "explicit" },
+    },
+  ])(
+    "inherits an amazon-bedrock row only when the parent has one (bedrockAuth=$bedrockAuth)",
+    async ({ bedrockAuth, expected }) => {
+      const { parentName, sandboxToken, store } = await setupParent({ bedrockAuth });
+      const res = await SELF.fetch(`https://test.local/sessions/${parentName}/children`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${sandboxToken}` },
+        body: JSON.stringify({ title: "Child", prompt: "Inherit provider auth" }),
+      });
+      expect(res.status).toBe(201);
+      const { sessionId } = await res.json<{ sessionId: string }>();
+      const row = await store.getProviderAuthForProvider(sessionId, "amazon-bedrock");
+      if (expected === null) {
+        expect(row).toBeNull();
+      } else {
+        expect(row).toMatchObject({ ...expected, inheritedFromSessionId: parentName });
+      }
+      // Only the parent's own rows are inherited.
+      await expect(store.getProviderAuth(sessionId)).resolves.toHaveLength(
+        expected === null ? 0 : 1
+      );
+    }
+  );
+
   it("persists environment provenance for spawned children", async () => {
     const { parentName, sandboxToken, store } = await setupParent({
       repoId: 12345,
@@ -652,7 +730,10 @@ describe("POST /sessions/:parentId/children — spawn child", () => {
   });
 
   it("persists inherited reasoning effort for children and grandchildren", async () => {
-    const { parentName, sandboxToken, store } = await setupParent({ reasoningEffort: "high" });
+    const { parentName, sandboxToken, store } = await setupParent({
+      model: TEST_MODELS.reasoning,
+      reasoningEffort: "high",
+    });
 
     const childRes = await SELF.fetch(`https://test.local/sessions/${parentName}/children`, {
       method: "POST",

@@ -31,12 +31,14 @@ const request = (model: string = TEST_MODELS.default): WarmDraftSessionRequest =
 });
 
 const routing = (
-  xai: InteractiveProviderRoutingIdentity["xai"] = { mode: "legacy_scoped_oauth" }
+  xai: InteractiveProviderRoutingIdentity["xai"] = { mode: "api_key" }
 ): InteractiveProviderRoutingIdentity => ({
-  openai: { mode: "legacy_scoped_oauth" },
+  openai: { mode: "api_key" },
   xai,
-  anthropic: { mode: "legacy_scoped_oauth" },
-  google: { mode: "legacy_scoped_oauth" },
+  anthropic: { mode: "api_key" },
+  "google-vertex": { mode: "api_key" },
+  "amazon-bedrock": { mode: "api_key" },
+  google: { mode: "api_key" },
 });
 
 describe("useWarmDraftSession", () => {
@@ -73,6 +75,28 @@ describe("useWarmDraftSession", () => {
       "/api/sessions",
       expect.objectContaining({ body: JSON.stringify({ ...initial, ...next }) })
     );
+  });
+
+  it("shows a provider_not_connected message as written, without its code", async () => {
+    const message =
+      'Model "noop/default" needs Noop (test), which is not connected. Connect Noop (test) under Settings › Model Providers, or choose a model from a connected provider.';
+    vi.mocked(browserApiFetch).mockResolvedValue(
+      Response.json(
+        { error: message, code: "provider_not_connected", provider: "noop" },
+        { status: 400 }
+      )
+    );
+    const { result } = renderHook(() => useWarmDraftSession(request()));
+
+    await act(async () => {
+      await result.current.warm();
+    });
+    expect(result.current.error).toEqual({
+      message,
+      code: "provider_not_connected",
+      status: 400,
+      terminal: true,
+    });
   });
 
   it.each([400, 403, 404, 409])(

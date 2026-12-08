@@ -3,6 +3,10 @@ import {
   MODEL_PROVIDERS,
   getModelProvider,
   getProviderForModelId,
+  apiKeyConsoleUrl,
+  formatSecretFingerprint,
+  modelProviderConnectionStatusSchema,
+  type ModelProviderDefinition,
   type ModelProviderId,
 } from "./model-providers";
 import {
@@ -93,5 +97,96 @@ describe("isNoopProviderEnabled", () => {
     );
     expect(isNoopProviderEnabled({ ENABLE_NOOP_PROVIDER: "true" })).toBe(true);
     expect(isNoopProviderEnabled({ NODE_ENV: "test" })).toBe(true);
+  });
+});
+
+describe("provider platform links", () => {
+  it("uses https URLs, and none for the noop provider", () => {
+    for (const provider of MODEL_PROVIDERS as readonly ModelProviderDefinition[]) {
+      for (const url of [provider.subscription?.manageUrl, provider.apiKey?.consoleUrl]) {
+        if (url) expect(new URL(url).protocol).toBe("https:");
+      }
+    }
+    expect(getModelProvider("noop")?.apiKey?.consoleUrl).toBeUndefined();
+    expect(getModelProvider("openai")?.subscription?.manageUrl).toBeDefined();
+    expect(getModelProvider("deepseek")?.apiKey?.consoleUrl).toBeDefined();
+  });
+});
+
+describe("secret identity", () => {
+  it("marks only the Vertex service account JSON as a structured secret", () => {
+    const identities = MODEL_PROVIDERS.flatMap((provider) =>
+      (provider.apiKey?.fields ?? []).flatMap((field) =>
+        field.type === "secret" && field.identity ? [`${provider.id}.${field.name}`] : []
+      )
+    );
+    expect(identities).toEqual(["google-vertex.serviceAccountJson"]);
+  });
+
+  it("keeps keyId through the status schema", () => {
+    const parsed = modelProviderConnectionStatusSchema.parse({
+      id: "google-vertex",
+      subscription: null,
+      apiKey: {
+        configured: true,
+        keys: [
+          {
+            id: "k1",
+            displayName: "svc@proj",
+            isDefault: true,
+            fields: { serviceAccountJson: { kind: "secret", set: true, keyId: "abc123" } },
+          },
+        ],
+      },
+    });
+    expect(parsed.apiKey?.keys?.[0].fields.serviceAccountJson).toEqual({
+      kind: "secret",
+      set: true,
+      keyId: "abc123",
+    });
+  });
+
+  it("formats a key id first, then a hint, then the last 4 characters", () => {
+    expect(
+      formatSecretFingerprint({ kind: "secret", set: true, keyId: "abc123", last4: "x" })
+    ).toBe("key abc123");
+    expect(formatSecretFingerprint({ kind: "secret", set: true, hint: "sk-a...zzzz" })).toBe(
+      "sk-a...zzzz"
+    );
+    expect(formatSecretFingerprint({ kind: "secret", set: true, last4: "1234" })).toBe("••••1234");
+    expect(
+      formatSecretFingerprint({ kind: "secret", set: false, keyId: "abc123" })
+    ).toBeUndefined();
+  });
+});
+
+describe("apiKeyConsoleUrl", () => {
+  const vertex = getModelProvider("google-vertex")!;
+  const base = vertex.apiKey!.consoleUrl!;
+
+  it("scopes the link to the project a secret reports, URL-encoded", () => {
+    expect(
+      apiKeyConsoleUrl(vertex, {
+        serviceAccountJson: { kind: "secret", set: true, projectId: "my-proj-123" },
+      })
+    ).toBe(`${base}?project=my-proj-123`);
+    expect(
+      apiKeyConsoleUrl(vertex, {
+        serviceAccountJson: { kind: "secret", set: true, projectId: "a b&c" },
+      })
+    ).toBe(`${base}?project=a%20b%26c`);
+  });
+
+  it("is the plain link without a project, and unchanged for other providers", () => {
+    expect(apiKeyConsoleUrl(vertex, { serviceAccountJson: { kind: "secret", set: true } })).toBe(
+      base
+    );
+    const anthropic = getModelProvider("anthropic")!;
+    expect(
+      apiKeyConsoleUrl(anthropic, {
+        ANTHROPIC_API_KEY: { kind: "secret", set: true, last4: "wxyz" },
+      })
+    ).toBe(anthropic.apiKey!.consoleUrl);
+    expect(apiKeyConsoleUrl(getModelProvider("noop")!, {})).toBeUndefined();
   });
 });

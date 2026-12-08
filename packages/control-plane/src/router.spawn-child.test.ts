@@ -18,6 +18,21 @@ import { resolveRepoOrError } from "./routes/shared";
 import type * as SharedRoutes from "./routes/shared";
 import { SessionInternalPaths } from "./session/contracts";
 
+// Every provider counts as connected unless a test says otherwise.
+const connectionStatusMocks = vi.hoisted(() => ({
+  getProviderConnections: vi.fn(async () =>
+    (await import("@open-inspect/shared/model-providers")).MODEL_PROVIDERS.map((provider) => ({
+      id: provider.id,
+      apiKey: true,
+      subscription: false,
+    }))
+  ),
+}));
+vi.mock("./model-providers/connection-status", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getProviderConnections: connectionStatusMocks.getProviderConnections,
+}));
+
 const modelPreferenceMocks = vi.hoisted(() => ({ getEnabledModels: vi.fn() }));
 
 const environmentMocks = vi.hoisted(() => ({ getById: vi.fn() }));
@@ -136,7 +151,7 @@ describe("handleSpawnChild prompt enqueue handling", () => {
       environmentId,
     }),
     getSpawnDepth: vi.fn().mockResolvedValue(0),
-    getCompleteProviderAuth: vi.fn().mockResolvedValue(parentProviderAuth),
+    getProviderAuth: vi.fn().mockResolvedValue(parentProviderAuth),
     countTotalChildren: vi.fn().mockResolvedValue(0),
     acquireChildAdmissionLease: vi.fn().mockResolvedValue({
       token: "lease-token",
@@ -174,7 +189,7 @@ describe("handleSpawnChild prompt enqueue handling", () => {
     const response = await makeRequest(env);
 
     expect(response.status).toBe(201);
-    expect(store.getCompleteProviderAuth).toHaveBeenCalledWith(parentId);
+    expect(store.getProviderAuth).toHaveBeenCalledWith(parentId);
     expect(store.create).toHaveBeenCalledWith(
       expect.objectContaining({
         providerAuth: [
@@ -198,7 +213,7 @@ describe("handleSpawnChild prompt enqueue handling", () => {
 
   it("rejects a child whose model needs an auth mode the harness cannot select", async () => {
     const store = makeStore();
-    store.getCompleteProviderAuth.mockResolvedValue([
+    store.getProviderAuth.mockResolvedValue([
       ...parentProviderAuth,
       {
         provider: "anthropic",
@@ -224,7 +239,7 @@ describe("handleSpawnChild prompt enqueue handling", () => {
 
   it("fails closed when the parent D1 provider auth snapshot is unavailable", async () => {
     const store = makeStore();
-    store.getCompleteProviderAuth.mockRejectedValue(new Error("D1 unavailable"));
+    store.getProviderAuth.mockRejectedValue(new Error("D1 unavailable"));
     vi.mocked(SessionIndexStore).mockImplementation(function () {
       return store as never;
     });

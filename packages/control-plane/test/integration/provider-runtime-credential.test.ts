@@ -50,9 +50,9 @@ function anthropicSessionAuth() {
       selectionSource: "explicit",
     },
     {
-      provider: "google" as const,
-      authMode: "harness_sign_in" as const,
-      selectionSource: "harness_fallback",
+      provider: "google-vertex" as const,
+      authMode: "api_key" as const,
+      selectionSource: "explicit",
     },
   ];
 }
@@ -171,7 +171,7 @@ describe("stored provider secret delivery", () => {
         },
         { provider: "xai", authMode: "api_key", selectionSource: "explicit" },
         { provider: "anthropic", authMode: "api_key", selectionSource: "explicit" },
-        { provider: "google", authMode: "harness_sign_in", selectionSource: "harness_fallback" },
+        { provider: "google-vertex", authMode: "api_key", selectionSource: "explicit" },
       ],
     });
     await seedSandboxAuth(stub, { authToken: "sandbox-token", sandboxId: "sandbox-1" });
@@ -266,11 +266,7 @@ function antigravitySessionAuth() {
       authMode: "api_key" as const,
       selectionSource: "harness_fallback",
     },
-    {
-      provider: "google" as const,
-      authMode: "harness_sign_in" as const,
-      selectionSource: "sign_in_required",
-    },
+    // No Google row: the session signs in.
   ];
 }
 
@@ -433,7 +429,7 @@ describe("in-session Google sign-in", () => {
       model: TEST_MODELS.default,
       userId: OWNER,
       providerAuth: [
-        ...antigravitySessionAuth().filter((auth) => auth.provider !== "google"),
+        ...antigravitySessionAuth(),
         {
           provider: "google",
           authMode: "provider_account",
@@ -446,14 +442,15 @@ describe("in-session Google sign-in", () => {
     const refused = await fetchRuntimeCredential(later, "later-token", "sandbox-1", "google");
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({
-      error: "Provider account is waiting for its owner to confirm it under Settings > Accounts",
+      error:
+        "Provider account is waiting for its owner to confirm it under Settings > Model Providers",
     });
     const resolved = await resolveSessionProviderAuth(env.DB, {
       harness: "antigravity",
       unattended: true,
       ownerUserId: OWNER,
     });
-    expect(resolved.find((auth) => auth.provider === "google")?.authMode).toBe("harness_sign_in");
+    expect(resolved.find((auth) => auth.provider === "google")).toBeUndefined();
 
     // Nobody but the owner can confirm it, and not from a sandbox.
     expect((await confirmAccount(accountId, OTHER_USER)).status).toBe(404);
@@ -557,7 +554,7 @@ describe("in-session Google sign-in", () => {
       const body = await response.json<Record<string, unknown>>();
       expect(body).toEqual({
         error:
-          "You already have a Google AI account connected as owner@example.com. Remove it under Settings > Accounts, then sign in again.",
+          "You already have a Google AI account connected as owner@example.com. Remove it under Settings > Model Providers, then sign in again.",
       });
       expect((await store.getById(created.accountId))?.status).toBe(status);
       const state = await new ProviderCredentialStore(
@@ -567,7 +564,7 @@ describe("in-session Google sign-in", () => {
       expect(state).toMatchObject({ credentialVersion: 1, payload: { file: original } });
       expect(
         await new SessionIndexStore(env.DB).getProviderAuthForProvider(second, "google")
-      ).toMatchObject({ authMode: "harness_sign_in" });
+      ).toBeNull();
     }
   );
 
@@ -611,7 +608,7 @@ describe("in-session Google sign-in", () => {
       unattended: false,
       ownerUserId: OTHER_USER,
     });
-    expect(other.find((auth) => auth.provider === "google")?.authMode).toBe("harness_sign_in");
+    expect(other.find((auth) => auth.provider === "google")).toBeUndefined();
     await expect(
       validateHarnessAutomationAuth(env.DB, "antigravity", "google/gemini-4-neon", {}, OTHER_USER)
     ).rejects.toThrow("Connect a Google AI subscription by starting an Antigravity session first");
@@ -675,7 +672,7 @@ describe("in-session Google sign-in", () => {
       model: TEST_MODELS.default,
       userId: OTHER_USER,
       providerAuth: [
-        ...antigravitySessionAuth().filter((auth) => auth.provider !== "google"),
+        ...antigravitySessionAuth(),
         {
           provider: "google",
           authMode: "provider_account",
@@ -700,13 +697,11 @@ describe("in-session Google sign-in", () => {
         JSON.stringify({ secret: credentialFile("o@example.com") })
       )
     ).json<{ accountId: string }>();
-    const parentAuth = await new SessionIndexStore(env.DB).getCompleteProviderAuth(sessionName);
+    const parentAuth = await new SessionIndexStore(env.DB).getProviderAuth(sessionName);
     const accounts = new ModelProviderAccountStore(env.DB);
 
     const unconfirmed = await inheritProviderAuthForOwner(parentAuth, OWNER, accounts);
-    expect(unconfirmed.find((auth) => auth.provider === "google")?.authMode).toBe(
-      "harness_sign_in"
-    );
+    expect(unconfirmed.find((auth) => auth.provider === "google")).toBeUndefined();
     expect((await confirmAccount(accountId)).status).toBe(200);
 
     const asOwner = await inheritProviderAuthForOwner(parentAuth, OWNER, accounts);
@@ -715,11 +710,7 @@ describe("in-session Google sign-in", () => {
       providerAccountId: accountId,
     });
     const asOther = await inheritProviderAuthForOwner(parentAuth, OTHER_USER, accounts);
-    expect(asOther.find((auth) => auth.provider === "google")).toEqual({
-      provider: "google",
-      authMode: "harness_sign_in",
-      selectionSource: "sign_in_required",
-    });
+    expect(asOther.find((auth) => auth.provider === "google")).toBeUndefined();
   });
 
   it("refuses a session that does not run on Antigravity", async () => {

@@ -55,7 +55,7 @@ THOUGHT_LEVELS = frozenset({"low", "medium", "high", "xhigh"})
 DRAIN_SECONDS = 0.05
 
 SAVED_NEEDS_CONFIRMATION = (
-    "To use this account in your other sessions, confirm it under Settings > Accounts."
+    "To use this account in your other sessions, confirm it under Settings > Model Providers."
 )
 SIGN_IN_PROMPT = (
     "This session runs on Antigravity with your own Google AI subscription. "
@@ -64,7 +64,7 @@ SIGN_IN_PROMPT = (
     "2. Approve access, then copy the code the Antigravity page shows.\n"
     "3. Paste the code here as your next message.\n\n"
     "Your request runs as soon as you are signed in. The sign-in is saved to your "
-    "account. Confirm it under Settings > Accounts, and later Antigravity sessions "
+    "account. Confirm it under Settings > Model Providers, and later Antigravity sessions "
     "start without asking."
 )
 CREDENTIAL_UNAVAILABLE = "Antigravity could not load your Google sign-in right now; retry shortly"

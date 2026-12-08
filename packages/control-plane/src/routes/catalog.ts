@@ -26,6 +26,7 @@ import { githubReviewSupersessionRoutes } from "./github-review-supersession";
 import { githubRoutingRoutes } from "./github-route";
 import { healthRoutes } from "./health";
 import { imageBuildRoutes } from "./image-builds";
+import { integrationClassifyRoutes } from "./integration-classify";
 import { integrationSettingsRoutes } from "./integration-settings";
 import { keyboardShortcutRoutes } from "./keyboard-shortcuts";
 import { mcpServerRoutes } from "./mcp-servers";
@@ -35,6 +36,7 @@ import { memoryRoutes } from "./memories";
 import { modelPreferencesRoutes } from "./model-preferences";
 import { modelProviderAccountRoutes } from "./model-provider-accounts";
 import { modelProviderRoutes } from "./model-providers";
+import { modelProviderSecretMigrationRoutes } from "./model-provider-secret-migration";
 import { providerRuntimeCredentialRoutes } from "./provider-runtime-credentials";
 import { rbacRoutes } from "./rbac";
 import { reposRoutes } from "./repos";
@@ -86,14 +88,17 @@ export const catalog: readonly RouteModule[] = [
   modelProviderAccountRoutes,
   // Read-only provider connection status
   modelProviderRoutes,
+  // One-time move of scoped provider secrets into the provider store
+  modelProviderSecretMigrationRoutes,
   // Delivery of stored provider secrets to sandboxes (Anthropic)
   providerRuntimeCredentialRoutes,
 
   // Reviewer GitHub App installation token brokered to review sandboxes
   githubReviewerTokenRoutes,
 
-  // Integration settings
+  // Integration settings, then the bot-only classify routes
   integrationSettingsRoutes,
+  integrationClassifyRoutes,
 
   // Deployment-wide commit signing identity
   commitSigningRoutes,

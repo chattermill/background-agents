@@ -304,7 +304,7 @@ Worker settings Terraform no longer takes (see
 allowlists, and branding) can use Actions **Variables** instead. The workflows prefer a non-empty
 variable, then the same-named secret, then the existing default where one exists. Existing
 secret-only deployments continue to work; an empty variable falls back to the secret rather than
-clearing it. `CLASSIFICATION_MODEL` and `CLASSIFICATION_REASONING_EFFORT` remain variable-only.
+clearing it.
 
 See [the CI/CD setup guide](../docs/GETTING_STARTED.md#set-up-cicd-optional) for the complete
 variable list and bulk upload examples using `gh variable set` and `gh secret set`.
@@ -401,12 +401,6 @@ LINEAR_CLIENT_ID
 LINEAR_CLIENT_SECRET
 LINEAR_WEBHOOK_SECRET
 LINEAR_API_KEY # Optional; fallback comment posting
-
-# API Keys
-ANTHROPIC_API_KEY # Optional; injected into Modal sandboxes and used by an Anthropic classifier when CLASSIFICATION_ANTHROPIC_API_KEY is unset
-CLASSIFICATION_ANTHROPIC_API_KEY # Optional; classifier-only Anthropic key that never reaches sandboxes
-CLASSIFICATION_OPENAI_API_KEY # Required when classification_model is an OpenAI model and the Slack or Linear bot is enabled
-CLASSIFICATION_BEDROCK_API_KEY # Required when classification_model is a Bedrock model and the Slack or Linear bot is enabled; see "Classify on Amazon Bedrock (Optional)" in docs/GETTING_STARTED.md
 
 # Security Secrets
 TOKEN_ENCRYPTION_KEY
@@ -561,11 +555,17 @@ Since Modal has no Terraform provider, the module uses `null_resource` with `loc
 Terraform replaces every Modal secret with its configured values whenever any secret changes, so do
 not add keys to Terraform-managed Modal secrets by hand. A failed replacement fails the apply.
 
-Clearing `anthropic_api_key` (for example, after moving the classifier to
-`classification_anthropic_api_key`) keeps `ANTHROPIC_API_KEY=""` in Modal's `llm-api-keys` secret,
-so the next apply overwrites the old value. New and restored sandboxes stop receiving the key, but
-sandboxes that are already running keep it until they terminate. Rotate the key if it must be
-revoked immediately.
+The `anthropic_api_key` variable and the Modal `llm-api-keys` secret no longer exist. Model provider
+keys are connected at runtime under **Settings > Model Providers** and stored encrypted with
+`provider_accounts_encryption_key`.
+
+**Upgrading:** remove `anthropic_api_key` from your `terraform.tfvars` (and
+`TF_VAR_anthropic_api_key` from CI), then re-enter the Anthropic key under **Settings > Model
+Providers**. Terraform no longer manages the `llm-api-keys` Modal secret and sandboxes no longer
+mount it; delete the leftover secret with `modal secret delete llm-api-keys` if you want it gone.
+Sandboxes that are already running keep the old key until they terminate, so rotate it if it must be
+revoked immediately. Provider keys saved as scoped secrets can be copied from **Settings >
+Migrations** (see the changelog).
 
 ## Verification
 

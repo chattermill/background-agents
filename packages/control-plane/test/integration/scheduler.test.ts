@@ -7,6 +7,7 @@ import { GitHubAutomationStore } from "../../src/db/github-automation-store";
 import type { AutomationRunStatus } from "@open-inspect/shared/types/automations";
 import type { GitHubAutomationEvent } from "@open-inspect/shared/triggers";
 import { cleanD1Tables } from "./cleanup";
+import { connectNoopProvider } from "./connected-providers";
 import { seedTeam } from "./ownership-test-helpers";
 import { makeRunRow, seedRun, fetchRuns } from "./run-helpers";
 import { createScheduler as createAutomationScheduler } from "../../src/scheduler/factory";
@@ -15,7 +16,9 @@ import { AutomationExecutionUnauthorizedError } from "../../src/scheduler/contra
 import { AutomationModelProviderAuthStore } from "../../src/db/automation-model-provider-auth";
 import { ModelProviderAccountStore } from "../../src/db/model-provider-accounts";
 import { ProviderDefaultStore } from "../../src/db/provider-account-defaults";
+import { ProviderAccountSelectionPolicyError } from "../../src/model-provider-accounts/selection-policy";
 import { createCloudflareEnv } from "../../src/cloudflare/platform";
+import { createProviderApiKey, deleteProviderApiKey } from "../../src/db/provider-api-keys";
 import type { ManualTriggerRequester } from "../../src/scheduler/contracts";
 
 /** A person firing from the browser, with only their live role bounding the run. */
@@ -61,22 +64,21 @@ describe("Scheduler (integration)", () => {
     await cleanD1Tables();
     await seedActiveUser("user-1");
     await env.DB.exec(
-      "DELETE FROM model_provider_account_defaults; DELETE FROM model_provider_accounts;"
+      "DELETE FROM model_provider_account_defaults; DELETE FROM model_provider_account_credentials; DELETE FROM model_provider_accounts;"
     );
+    await connectNoopProvider();
   });
 
-  it("resolves a Codex automation without configured OpenAI auth to the API key", async () => {
+  it("writes no OpenAI auth for a Codex automation without configured auth (default API key at use)", async () => {
     const automation = makeAutomation({
       id: "codex-auth-missing",
       harness: "codex",
       model: "openai/gpt-6.1-sol",
     });
     await new AutomationStore(env.DB).create(automation);
-    expect(await resolveAutomationProviderAuth(env.DB, automation.id, "codex")).toContainEqual({
-      provider: "openai",
-      authMode: "api_key",
-      selectionSource: "api_key_fallback",
-    });
+    expect(await resolveAutomationProviderAuth(env.DB, automation.id, "codex")).not.toContainEqual(
+      expect.objectContaining({ provider: "openai" })
+    );
   });
 
   describe("automation provider auth resolution", () => {
@@ -94,7 +96,7 @@ describe("Scheduler (integration)", () => {
           provider,
           displayName: provider,
         });
-        await defaults.set(provider, accountIds[provider], "provider_account", null);
+        await defaults.set(provider, accountIds[provider], null);
       }
     }
 
@@ -123,48 +125,32 @@ describe("Scheduler (integration)", () => {
       });
     });
 
-    it.each(["openai", "xai"] as const)("uses an API-key pin for %s", async (provider) => {
-      await seedProviderAccounts();
-      const automation = makeAutomation({ id: `auto-api-key-${provider}` });
-      await new AutomationStore(env.DB).create(automation);
-      const authStore = new AutomationModelProviderAuthStore(env.DB);
-      await sqlDatabase(env.DB).batch(
-        authStore.bindReplace(automation.id, { [provider]: { mode: "api_key" } }, Date.now())
-      );
+    it.each(["openai", "xai"] as const)(
+      "writes no row for an API-key pin without a key id (%s)",
+      async (provider) => {
+        await seedProviderAccounts();
+        const automation = makeAutomation({ id: `auto-api-key-${provider}` });
+        await new AutomationStore(env.DB).create(automation);
+        const authStore = new AutomationModelProviderAuthStore(env.DB);
+        await sqlDatabase(env.DB).batch(
+          authStore.bindReplace(automation.id, { [provider]: { mode: "api_key" } }, Date.now())
+        );
 
-      const resolved = await resolveAutomationProviderAuth(env.DB, automation.id);
+        // The default API key is resolved when the sandbox starts, so no row is needed.
+        const resolved = await resolveAutomationProviderAuth(env.DB, automation.id);
 
-      expect(resolved).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            provider,
-            authMode: "api_key",
-            selectionSource: "automation_pin",
-          }),
-        ])
-      );
-    });
+        expect(resolved).not.toContainEqual(expect.objectContaining({ provider }));
+      }
+    );
 
     it.each(["openai", "xai"] as const)(
-      "resolves the unattended policy on every unpinned %s run",
+      "resolves the provider default on every unpinned %s run",
       async (provider) => {
         await seedProviderAccounts();
         const automation = makeAutomation({ id: `auto-policy-${provider}` });
         await new AutomationStore(env.DB).create(automation);
         const defaults = new ProviderDefaultStore(env.DB);
-        await defaults.set(provider, accountIds[provider], "api_key", null);
 
-        await expect(resolveAutomationProviderAuth(env.DB, automation.id)).resolves.toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              provider,
-              authMode: "api_key",
-              selectionSource: "unattended_policy",
-            }),
-          ])
-        );
-
-        await defaults.set(provider, accountIds[provider], "provider_account", null);
         await expect(resolveAutomationProviderAuth(env.DB, automation.id)).resolves.toEqual(
           expect.arrayContaining([
             expect.objectContaining({
@@ -175,8 +161,99 @@ describe("Scheduler (integration)", () => {
             }),
           ])
         );
+
+        // An API key as the default connection applies to unattended runs too: no row, so the
+        // default key is resolved when the sandbox starts.
+        const keyId = await createProviderApiKey(
+          sqlDatabase(env.DB),
+          createCloudflareEnv(env),
+          provider,
+          { [`${provider.toUpperCase()}_API_KEY`]: "sk-test-key" },
+          { userId: null }
+        );
+        await defaults.set(provider, keyId, null);
+        await expect(
+          resolveAutomationProviderAuth(env.DB, automation.id)
+        ).resolves.not.toContainEqual(expect.objectContaining({ provider }));
       }
     );
+
+    it("uses a pinned API key id", async () => {
+      await seedProviderAccounts();
+      const cfEnv = createCloudflareEnv(env);
+      const db = sqlDatabase(env.DB);
+      const first = await createProviderApiKey(
+        db,
+        cfEnv,
+        "openai",
+        { OPENAI_API_KEY: "k1" },
+        {
+          userId: null,
+        }
+      );
+      const second = await createProviderApiKey(
+        db,
+        cfEnv,
+        "openai",
+        { OPENAI_API_KEY: "k2" },
+        {
+          userId: null,
+        }
+      );
+      const automation = makeAutomation({ id: "auto-api-key-id" });
+      await new AutomationStore(env.DB).create(automation);
+      await db.batch(
+        new AutomationModelProviderAuthStore(env.DB).bindReplace(
+          automation.id,
+          { openai: { mode: "api_key", accountId: second } },
+          Date.now()
+        )
+      );
+
+      expect(first).not.toBe(second);
+      await expect(resolveAutomationProviderAuth(env.DB, automation.id)).resolves.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            provider: "openai",
+            authMode: "api_key",
+            apiKeyAccountId: second,
+            selectionSource: "automation_pin",
+          }),
+        ])
+      );
+    });
+
+    it("fails the launch for a pin on a deleted key instead of using another key", async () => {
+      await seedProviderAccounts();
+      const cfEnv = createCloudflareEnv(env);
+      const db = sqlDatabase(env.DB);
+      await createProviderApiKey(db, cfEnv, "openai", { OPENAI_API_KEY: "k1" }, { userId: null });
+      const pinned = await createProviderApiKey(
+        db,
+        cfEnv,
+        "openai",
+        { OPENAI_API_KEY: "k2" },
+        {
+          userId: null,
+        }
+      );
+      const automation = makeAutomation({ id: "auto-deleted-key" });
+      await new AutomationStore(env.DB).create(automation);
+      await db.batch(
+        new AutomationModelProviderAuthStore(env.DB).bindReplace(
+          automation.id,
+          { openai: { mode: "api_key", accountId: pinned } },
+          Date.now()
+        )
+      );
+      await deleteProviderApiKey(db, cfEnv, "openai", pinned);
+
+      const failure = await resolveAutomationProviderAuth(env.DB, automation.id).catch(
+        (error: unknown) => error
+      );
+      expect(failure).toBeInstanceOf(ProviderAccountSelectionPolicyError);
+      expect((failure as Error).message).toBe("Selected openai API key was not found");
+    });
   });
 
   // ─── Run complete callback ────────────────────────────────────────────────

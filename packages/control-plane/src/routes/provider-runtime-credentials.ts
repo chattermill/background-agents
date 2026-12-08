@@ -80,6 +80,9 @@ async function handleRuntimeCredential(
   if (!parsedProvider.success) return error("Unsupported provider", 400);
   const provider = parsedProvider.data;
   const registry = modelProviderAccountAdapterRegistry;
+  if (registry.runtimeCredentialKind(provider) === "none") {
+    return error("Provider is keyless: the sandbox supplies its own credentials", 409);
+  }
   if (registry.runtimeCredentialKind(provider) !== "stored_provider_secret") {
     return error(
       "Provider does not deliver a stored provider secret; use the access-token route",
@@ -140,7 +143,7 @@ async function handleRuntimeCredential(
     if (pendingFor !== sessionId) {
       return error(
         account.pendingConfirmation
-          ? "Provider account is waiting for its owner to confirm it under Settings > Accounts"
+          ? "Provider account is waiting for its owner to confirm it under Settings > Model Providers"
           : `Provider account is ${account.status.replace("_", " ")}`,
         409
       );
@@ -314,7 +317,7 @@ async function handleSignedInCredential(
     );
     if (confirmed) {
       return error(
-        `You already have a Google AI account connected as ${reportedEmail}. Remove it under Settings > Accounts, then sign in again.`,
+        `You already have a Google AI account connected as ${reportedEmail}. Remove it under Settings > Model Providers, then sign in again.`,
         409
       );
     }
@@ -345,7 +348,7 @@ async function handleSignedInCredential(
         accessTokenExpiresAt: null,
         now,
       }),
-      sessions.bindSignedInProviderAccount(sessionId, provider, accountId),
+      sessions.bindSignedInProviderAccount(sessionId, provider, accountId, now),
     ];
     const results = await ctx.db.batch(statements);
     written = results[results.length - 1].meta.changes === 1;

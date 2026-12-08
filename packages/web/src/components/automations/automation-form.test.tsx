@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 import * as matchers from "@testing-library/jest-dom/matchers";
 import type { ReactNode } from "react";
 import { MAX_AUTOMATION_REPOSITORIES } from "@open-inspect/shared/types/automations";
+import type { ProviderConnection } from "@open-inspect/shared/model-providers";
 import { DEFAULT_MODEL, TEST_MODELS } from "@open-inspect/shared/models";
 import { DEFAULT_HARNESS } from "@open-inspect/shared/harnesses";
 import { AutomationForm, type AutomationFormValues } from "./automation-form";
@@ -41,6 +42,7 @@ function mockRepo(id: number, owner: string, name: string, defaultBranch = "main
 // Mutable per-test hook results; the hoisted mocks close over them.
 let enabledModelsValue: string[] = [TEST_MODELS.reasoning];
 let loadingModelsValue = false;
+let providerConnectionsValue: ProviderConnection[] | undefined;
 
 let reposValue: MockRepo[] = [];
 let environmentsValue: Array<{
@@ -70,6 +72,7 @@ beforeEach(() => {
   scopeMocks.allowWorkspace = true;
   enabledModelsValue = [TEST_MODELS.reasoning];
   loadingModelsValue = false;
+  providerConnectionsValue = undefined;
 
   environmentsValue = [];
   reposValue = [
@@ -109,6 +112,7 @@ vi.mock("@/hooks/use-enabled-models", () => ({
         models: [{ id: TEST_MODELS.reasoning, name: "Noop Reasoning", description: "Test model" }],
       },
     ],
+    providerConnections: providerConnectionsValue,
     loading: loadingModelsValue,
   }),
 }));
@@ -155,6 +159,73 @@ async function chooseTeam(user: ReturnType<typeof userEvent.setup>, name: string
   await user.click(screen.getByRole("combobox", { name: "Team" }));
   await user.click(await screen.findByRole("option", { name }));
 }
+
+describe("automation model provider connection", () => {
+  const values = {
+    name: "Nightly",
+    instructions: "Check the build",
+    repositories: singleRepository,
+    model: TEST_MODELS.reasoning,
+  };
+
+  it("keeps a saved model whose provider is no longer connected and says so", () => {
+    providerConnectionsValue = [{ id: "openai", apiKey: true, subscription: false }];
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <AutomationForm mode="edit" submitting={false} onSubmit={onSubmit} initialValues={values} />
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent(/^Noop \(test\) not connected/);
+    expect(screen.getByRole("link", { name: "Settings › Model Providers" })).toHaveAttribute(
+      "href",
+      "/settings?tab=model-providers"
+    );
+    fireEvent.submit(container.querySelector("form")!);
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ model: TEST_MODELS.reasoning })
+    );
+  });
+
+  it("blocks execution edits on a kept unconnected model until the model is changed", async () => {
+    providerConnectionsValue = [{ id: "openai", apiKey: true, subscription: false }];
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <AutomationForm mode="edit" submitting={false} onSubmit={onSubmit} initialValues={values} />
+    );
+    expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
+
+    // The server refuses a reasoning-effort change while the model's provider is not connected.
+    await user.click(screen.getByRole("combobox", { name: "Reasoning Effort" }));
+    await user.click(await screen.findByRole("option", { name: "high" }));
+
+    expect(
+      screen.getByText(/Choose a model from a connected provider before changing the harness/)
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    fireEvent.submit(container.querySelector("form")!);
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    // Undoing the execution edit makes the non-execution save possible again.
+    await user.click(screen.getByRole("combobox", { name: "Reasoning Effort" }));
+    await user.click(await screen.findByRole("option", { name: "Use model default" }));
+    expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
+  });
+
+  it("blocks a new automation when no enabled model has a connected provider", () => {
+    providerConnectionsValue = [];
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <AutomationForm mode="create" submitting={false} onSubmit={onSubmit} initialValues={values} />
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/has a connected provider/);
+    expect(screen.getByRole("link", { name: "Settings › Model Providers" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create Automation" })).toBeDisabled();
+    fireEvent.submit(container.querySelector("form")!);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+});
 
 describe("automation cron submission", () => {
   it("submits a one-shot in local time without cron and rejects past times", async () => {
@@ -1381,16 +1452,19 @@ describe("repository selection", () => {
     ]);
   });
 
-  it("requires exactly one repository for GitHub event automations", () => {
+  it("requires at least one repository, hides No repository, and supports multi-repo selection for GitHub event automations", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
     render(
       <AutomationForm
         mode="create"
         submitting={false}
-        onSubmit={vi.fn()}
+        onSubmit={onSubmit}
         initialValues={{
           name: "Review new PRs",
           model: TEST_MODELS.reasoning,
           instructions: "Review incoming PRs.",
+          eventType: "pull_request.opened",
         }}
       />
     );
@@ -1398,18 +1472,126 @@ describe("repository selection", () => {
     fireEvent.click(screen.getByRole("radio", { name: /GitHub Event/ }));
 
     expect(
-      screen.getByText("Repository-scoped triggers need exactly one repository.")
+      screen.getByText(
+        `Select one repository, or switch to Select Multiple to match events across up to ${MAX_AUTOMATION_REPOSITORIES} repositories.`
+      )
     ).toBeInTheDocument();
+    // Placeholder asks for a repository rather than offering "No repository".
+    expect(screen.getByRole("button", { name: "Repository Configuration" })).toHaveTextContent(
+      "Select repository"
+    );
+    expect(screen.queryByText("No repository")).not.toBeInTheDocument();
     // No selection yet, so the form can't be submitted.
     expect(screen.getByRole("button", { name: "Create Automation" })).toBeDisabled();
 
     openRepositoryPicker();
-    // Repo-less and multi-repo choices are unavailable for repo-scoped triggers.
-    expect(screen.getByRole("button", { name: "No repository" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Select Multiple" })).not.toBeInTheDocument();
+    // Non-repo workspace option is omitted; multi-repo selection is available.
+    expect(screen.queryByText("No repository")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Select Multiple" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "open-inspect/background-agents" }));
-    expect(screen.getByRole("button", { name: "Create Automation" })).toBeDisabled(); // still needs event type
+    fireEvent.click(screen.getByRole("button", { name: "Select Multiple" }));
+    expect(screen.getByRole("button", { name: "Repository Configuration" })).toHaveTextContent(
+      "Select repositories"
+    );
+    expect(screen.queryByText("No repository")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        `Select up to ${MAX_AUTOMATION_REPOSITORIES} repositories. Matching events on any selected repository start a run for that repository.`
+      )
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByLabelText("open-inspect/background-agents"));
+    await user.click(screen.getByLabelText("open-inspect/control-plane"));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+
+    expect(screen.getByRole("button", { name: "Repository Configuration" })).toHaveTextContent(
+      `2 repositories2/${MAX_AUTOMATION_REPOSITORIES}`
+    );
+
+    await user.click(screen.getByRole("button", { name: "Create Automation" }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      triggerType: "github_event",
+      repositories: [
+        { repoOwner: "open-inspect", repoName: "background-agents" },
+        { repoOwner: "open-inspect", repoName: "control-plane" },
+      ],
+      environmentIds: [],
+    });
+  });
+
+  it("opens existing multi-repo GitHub event automations in multi-select mode and keeps stored branches", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(
+      <AutomationForm
+        mode="edit"
+        submitting={false}
+        onSubmit={onSubmit}
+        initialValues={{
+          name: "Review new PRs",
+          model: TEST_MODELS.reasoning,
+          instructions: "Review incoming PRs.",
+          triggerType: "github_event",
+          eventType: "pull_request.opened",
+          repositories: [
+            { repoOwner: "open-inspect", repoName: "background-agents", baseBranch: "release" },
+            { repoOwner: "open-inspect", repoName: "control-plane", baseBranch: "develop" },
+          ],
+        }}
+      />
+    );
+
+    expect(screen.getByRole("button", { name: "Repository Configuration" })).toHaveTextContent(
+      `2 repositories2/${MAX_AUTOMATION_REPOSITORIES}`
+    );
+
+    openRepositoryPicker();
+    expect(screen.getByRole("button", { name: "Select One" })).toBeInTheDocument();
+    expect(screen.queryByText("No repository")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("open-inspect/background-agents")).toBeChecked();
+    expect(screen.getByLabelText("open-inspect/control-plane")).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][0].repositories).toEqual([
+      { repoOwner: "open-inspect", repoName: "background-agents", baseBranch: "release" },
+      { repoOwner: "open-inspect", repoName: "control-plane", baseBranch: "develop" },
+    ]);
+  });
+
+  it("preserves multiple repositories while dropping environments when switching from schedule to GitHub event", () => {
+    environmentsValue = [
+      {
+        id: "env_1",
+        name: "Full stack",
+        repositories: [{ repoOwner: "open-inspect", repoName: "background-agents" }],
+        capabilities: { canUse: true },
+      },
+    ];
+    render(
+      <AutomationForm
+        mode="create"
+        submitting={false}
+        onSubmit={vi.fn()}
+        initialValues={scheduleBase}
+      />
+    );
+
+    openRepositoryPicker();
+    fireEvent.click(screen.getByRole("button", { name: "Select Multiple" }));
+    fireEvent.click(screen.getByLabelText("open-inspect/background-agents"));
+    fireEvent.click(screen.getByLabelText("open-inspect/control-plane"));
+    fireEvent.click(screen.getByLabelText(/Full stack/));
+    expect(screen.getByRole("button", { name: "Repository Configuration" })).toHaveTextContent(
+      "2 repositories + 1 environment"
+    );
+
+    fireEvent.click(screen.getByRole("radio", { name: /GitHub Event/ }));
+
+    expect(screen.getByRole("button", { name: "Repository Configuration" })).toHaveTextContent(
+      `2 repositories2/${MAX_AUTOMATION_REPOSITORIES}`
+    );
   });
 
   it("collapses a multi-selection back to one repository when multi-select is turned off", () => {

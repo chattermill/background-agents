@@ -66,6 +66,7 @@ const ZEN_MODELS = [
   "opencode/glm-5.3",
   "opencode/glm-5.3-flash",
   "opencode/deepseek-v4.1-flash",
+  "opencode/deepseek-v4.1-flash-ultra-fast",
   "opencode/mistral-large-4",
   "opencode/muse-ember-1.0",
   "opencode/muse-wonder-1.0",
@@ -83,16 +84,17 @@ const GO_MODELS = [
   "opencode-go/gpt-5.6-luna",
   "opencode-go/claude-haiku-5-5",
   "opencode-go/gemini-4-argon",
+  "opencode-go/glm-5.4",
   "opencode-go/glm-5.3-flash",
   "opencode-go/glm-5.3",
   "opencode-go/kimi-k3.1-pro",
   "opencode-go/kimi-k3",
-  "opencode-go/kimi-k2.7-code",
   "opencode-go/longcat-2.5",
   "opencode-go/deepseek-v4.1-flash",
   "opencode-go/deepseek-v4-pro",
   "opencode-go/mimo-v2.6-pro",
   "opencode-go/mimo-v2.6-flash",
+  "opencode-go/minimax-m4",
   "opencode-go/minimax-m3.1-flash",
   "opencode-go/minimax-m3",
   "opencode-go/muse-spark-1.3-contributor",
@@ -102,8 +104,8 @@ const GO_MODELS = [
   "opencode-go/qwen3.8-flash",
   "opencode-go/qwen3.7-plus",
   "opencode-go/hy4",
-  "opencode-go/hy4-preview",
-  "opencode-go/hy3",
+  "opencode-go/hy4-flash",
+  "opencode-go/step-5",
 ] as const;
 
 const DEEPSEEK_MODELS = ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"] as const;
@@ -355,6 +357,9 @@ describe("model utilities", () => {
       ["opencode-go/deepseek-v4-flash-vision-exp", "opencode-go/deepseek-v4.1-flash"],
       ["opencode-go/qwen3.7-max", "opencode-go/qwen3.8-max"],
       ["opencode-go/qwen3.6-plus", "opencode-go/qwen3.7-plus"],
+      ["opencode-go/kimi-k2.7-code", "opencode-go/kimi-k3"],
+      ["opencode-go/hy4-preview", "opencode-go/hy4"],
+      ["opencode-go/hy3", "opencode-go/hy4"],
     ] as const) {
       expect(isValidModel(retired)).toBe(false);
       expect(getValidModelOrReplacement(retired)).toBe(replacement);
@@ -727,6 +732,26 @@ describe("model utilities", () => {
       ...DEEPSEEK_MODELS,
     ]) {
       expect(DEFAULT_ENABLED_MODELS).not.toContain(optInModel);
+    }
+  });
+});
+
+describe("Google Vertex reasoning efforts", () => {
+  it("maps the retired Vertex gemini-4-argon id to its replacement", () => {
+    const replacement = getValidModelOrReplacement("google-vertex/gemini-4-argon");
+    expect(replacement).toBe("google-vertex/gemini-4-carbon");
+    expect(isValidModel(replacement!)).toBe(true);
+    expect(isValidModel("google-vertex/gemini-4-argon")).toBe(false);
+  });
+
+  it("lists a default effort that is among the model's efforts", () => {
+    const models = MODEL_CATALOG.flatMap((group) => group.models).filter((model) =>
+      model.id.startsWith("google-vertex/")
+    );
+    expect(models.length).toBeGreaterThan(0);
+    for (const model of models) {
+      if (!("reasoning" in model) || !model.reasoning) continue;
+      expect(model.reasoning.efforts).toContain(model.reasoning.default);
     }
   });
 });

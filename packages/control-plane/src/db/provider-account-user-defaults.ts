@@ -49,7 +49,7 @@ export class ProviderUserDefaultStore {
       return {
         provider: row.provider,
         providerAccountId: row.provider_account_id,
-        unattendedMode: "provider_account" as const,
+        defaultApiKeyAccountId: null,
         createdBy: row.user_id,
         updatedBy: row.user_id,
         createdAt: row.created_at,

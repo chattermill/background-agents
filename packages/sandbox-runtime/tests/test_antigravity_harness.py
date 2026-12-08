@@ -185,7 +185,7 @@ async def test_first_session_signs_in_then_runs_the_stashed_request(tmp_path, ag
         prompt = _text(first_events)
         assert "https://accounts.google.com/o/oauth2/auth?client_id=fake&state=abc" in prompt
         assert "Paste the code here" in prompt
-        assert "Confirm it under Settings > Accounts" in prompt
+        assert "Confirm it under Settings > Model Providers" in prompt
         assert first_events[-1]["type"] == "step_finish"
         assert credentials.fetched == []
         # The control plane hears a code is coming before the link is shown.
@@ -201,7 +201,7 @@ async def test_first_session_signs_in_then_runs_the_stashed_request(tmp_path, ag
     reply = _text(events)
     assert reply.startswith(
         "Signed in to Antigravity as user@example.com. To use this account in your other "
-        "sessions, confirm it under Settings > Accounts."
+        "sessions, confirm it under Settings > Model Providers."
     )
     assert reply.endswith("Hello from gemini-4-hydrogen")
     assert [provider for provider, _ in credentials.stored] == ["google"]
@@ -423,7 +423,7 @@ class RefusingCredentials(FakeCredentials):
     async def store(self, provider: str, secret: str) -> None:
         raise RuntimeCredentialDenied(
             "You already have a Google AI account connected as user@example.com. "
-            "Remove it under Settings > Accounts, then sign in again."
+            "Remove it under Settings > Model Providers, then sign in again."
         )
 
 
@@ -439,7 +439,7 @@ async def test_refused_save_still_runs_the_request_and_says_why(tmp_path, agy):
     assert (
         "The sign-in works for this session but was not saved to your account: "
         "You already have a Google AI account connected as user@example.com. "
-        "Remove it under Settings > Accounts, then sign in again." in reply
+        "Remove it under Settings > Model Providers, then sign in again." in reply
     )
     assert reply.endswith("Hello from gemini-4-hydrogen")
 

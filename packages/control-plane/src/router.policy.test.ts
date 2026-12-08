@@ -41,6 +41,19 @@ describe("route policy table", () => {
     expect(routeFor("GET", "/github/reviews/supersede")).toBeUndefined();
   });
 
+  it("restricts each classify route to its own bot", () => {
+    for (const integration of ["slack", "linear"]) {
+      expect(routeFor("POST", `/integrations/${integration}/classify`)).toMatchObject({
+        authentication: { kind: "service" },
+        authorization: { kind: "service", services: [`${integration}-bot`], actor: "optional" },
+        supportedScmProviders: "all",
+        cacheControl: "private, no-store",
+      });
+      expect(routeFor("GET", `/integrations/${integration}/classify`)).toBeUndefined();
+    }
+    expect(routeFor("POST", "/integrations/github/classify")).toBeUndefined();
+  });
+
   it("does not expose a member-facing team activity route", () => {
     expect(routeFor("GET", "/teams/team-1/activity")).toBeUndefined();
     expect(routeFor("GET", "/audit-events")?.authorization).toMatchObject({
@@ -50,11 +63,11 @@ describe("route policy table", () => {
   });
 
   it("publishes the complete canonical route catalog", () => {
-    expect(routes).toHaveLength(278);
+    expect(routes).toHaveLength(284);
 
     const paths = routes.map((route) => route.path);
-    expect(new Set(paths).size).toBe(213);
-    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(278);
+    expect(new Set(paths).size).toBe(218);
+    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(284);
     expect(routeFor("POST", "/sessions/session-1/sandbox-bootstrap")).toMatchObject({
       authentication: { kind: "handler-authenticated" },
       supportedScmProviders: "all",
@@ -258,7 +271,6 @@ describe("route policy table", () => {
   it.each([
     ["GET", "/sessions/inbox", "/sessions/:id"],
     ["GET", "/sessions/export", "/sessions/:id"],
-    ["GET", "/model-provider-accounts/legacy-credentials", "/model-provider-accounts/:id"],
   ])("orders the static overlap %s %s before %s", (method, staticPath, dynamicPath) => {
     const staticIndex = routes.findIndex(
       (route) => route.method === method && route.path === staticPath
@@ -388,7 +400,11 @@ describe("route policy table", () => {
     ],
     ["GET", "/integration-settings/slack/watched-channels", [{ service: "slack-bot" }]],
     ["GET", "/model-providers", [{ service: "slack-bot" }, { service: "github-bot" }]],
-    ["GET", "/model-preferences", [{ service: "slack-bot" }, { service: "github-bot" }]],
+    [
+      "GET",
+      "/model-preferences",
+      [{ service: "slack-bot" }, { service: "github-bot" }, { service: "linear-bot" }],
+    ],
     ["GET", "/automations", [{ service: "slack-bot" }]],
     ["GET", "/automations/auto-1", [{ service: "slack-bot" }]],
     ["GET", "/automations/auto-1/invocations", [{ service: "slack-bot" }]],
@@ -482,7 +498,11 @@ describe("route policy table", () => {
       kind: "active-global",
       service: {
         kind: "actor",
-        actorlessGrants: [{ service: "slack-bot" }, { service: "github-bot" }],
+        actorlessGrants: [
+          { service: "slack-bot" },
+          { service: "github-bot" },
+          { service: "linear-bot" },
+        ],
       },
     });
     expect(routeFor("GET", "/sessions")?.authorization).toMatchObject({
@@ -623,9 +643,15 @@ describe("route policy table", () => {
       "user",
     ],
     ["DELETE", `/model-provider-accounts/anthropic/authorization-codes/${"0".repeat(64)}`, "user"],
-    ["GET", "/model-provider-accounts/legacy-credentials", "user"],
     ["GET", "/model-provider-account-defaults", "user"],
     ["PUT", "/model-provider-account-defaults/openai", "user"],
+    ["PUT", "/model-provider-account-defaults/anthropic/api-key", "user"],
+    ["POST", "/model-providers/anthropic/api-keys", "user"],
+    ["POST", "/model-providers/anthropic/api-keys/verify", "user"],
+    ["PATCH", `/model-providers/anthropic/api-keys/${"0".repeat(32)}`, "user"],
+    ["DELETE", `/model-providers/anthropic/api-keys/${"0".repeat(32)}`, "user"],
+    ["POST", `/model-providers/anthropic/api-keys/${"0".repeat(32)}/verify`, "user"],
+    ["POST", "/admin/model-providers/migrate-secrets", "user"],
     ["GET", "/me/model-provider-account-defaults", "user"],
     ["PUT", "/me/model-provider-account-defaults/google", "user"],
     ["DELETE", "/me/model-provider-account-defaults/google", "user"],
@@ -661,8 +687,6 @@ describe("route policy table", () => {
     ["GET", "/sessions/session-1/commit-signing"],
     ["POST", "/sessions/session-1/commit-signing"],
     ["POST", "/sessions/parent-1/children/child-1/prompt"],
-    ["POST", "/sessions/session-1/openai-token-refresh"],
-    ["POST", "/sessions/session-1/xai-token-refresh"],
     ["GET", "/sessions/session-1/sandbox-skills"],
     ["POST", "/sessions/session-1/provider-auth/openai/access-token"],
     ["POST", "/sessions/session-1/provider-auth/anthropic/runtime-credential"],
@@ -749,7 +773,6 @@ describe("route policy table", () => {
     ["GET", "/sessions/session-1/tunnel-urls"],
     ["GET", "/sessions/session-1/commit-signing"],
     ["GET", "/sessions/session-1/participant-profiles"],
-    ["POST", "/sessions/session-1/openai-token-refresh"],
     ["GET", "/sessions/session-1/skills"],
     ["GET", "/sessions/session-1/diff"],
     ["POST", "/sessions/parent-1/children/child-1/prompt"],

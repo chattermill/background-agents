@@ -27,6 +27,7 @@ import { createRequestMetrics } from "../db/instrumented-sql-database";
 import { TeamRepositoryGrantStore } from "../db/team-repository-grants";
 import { TeamStore } from "../db/teams";
 import { validateHarnessExecution } from "../harness-admission";
+import { getProviderConnections } from "../model-providers/connection-status";
 import { createSessionMemorySelector } from "../memory/session-memory-selector-factory";
 import { initializeSession } from "../session/initialize";
 import { resolveSessionScopedSettings } from "../session/integration-settings-resolution";
@@ -135,9 +136,13 @@ export function createScheduler(
     grants: new TeamRepositoryGrantStore(db),
     resolveProviderAuth: (automationId, harness, ownerUserId) =>
       resolveAutomationProviderAuth(db, automationId, harness, ownerUserId),
+    // A saved model whose provider has since been disconnected fails the run with a
+    // configuration error naming the provider; it never falls back to another model.
     // Automation runs are unattended: nobody can complete an in-session sign-in.
-    validateHarness: (input, modes) =>
-      validateHarnessExecution(db, input, modes, { unattended: true }),
+    validateHarness: async (input, modes) =>
+      validateHarnessExecution(db, input, modes, await getProviderConnections(db, env), {
+        unattended: true,
+      }),
   });
   const attribution = new AutomationAttributionService({ users, scmProvider, db, env, log });
   const failures = new AutomationFailureService(store, log);
