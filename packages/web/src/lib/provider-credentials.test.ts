@@ -78,6 +78,17 @@ describe("provider credentials", () => {
     ).toEqual(["claude"]);
     expect(harnessesWithCredentials([status("anthropic", 0, false)], [])).toEqual([]);
   });
+
+  it("lists Antigravity before any Google account exists, since the session signs in", () => {
+    const google: ModelProviderConnectionStatus = {
+      id: "google",
+      subscription: { connected: true, accounts: 0 },
+      apiKey: null,
+    };
+    expect(harnessesWithCredentials([google], [])).toContain("antigravity");
+    expect(usableCredentialCount("antigravity", "google", [google], [])).toBe(1);
+    expect(usableCredentialCount("opencode", "google", [google], [])).toBe(0);
+  });
 });
 
 describe("usableCredentialCount unreadable keys", () => {

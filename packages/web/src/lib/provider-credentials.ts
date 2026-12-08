@@ -4,9 +4,10 @@ import {
   getHarnessesForProviderAuth,
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
-import type {
-  ModelProviderConnectionStatus,
-  ModelProviderId,
+import {
+  getModelProvider,
+  type ModelProviderConnectionStatus,
+  type ModelProviderId,
 } from "@open-inspect/shared/model-providers";
 import type { ModelProviderAccount } from "@open-inspect/shared/types/provider-accounts";
 
@@ -43,8 +44,17 @@ export function usableCredentialCount(
 ): number | undefined {
   if (providers.length === 0) return undefined;
   const status = providers.find((item) => item.id === provider);
-  const accountCount = getHarnessesForProviderAuth(provider, "provider_account").includes(harness)
-    ? activeAccountCount(accounts, provider)
+  const acceptsAccount = getHarnessesForProviderAuth(provider, "provider_account").includes(
+    harness
+  );
+  const definition = getModelProvider(provider);
+  // A provider signed in from inside the session (Google for Antigravity) needs no account
+  // first: the session posts a sign-in link, so it is usable before any account exists.
+  const signsInInSession =
+    definition?.subscription?.kind === "harness_sign_in" &&
+    status?.subscription?.connected === true;
+  const accountCount = acceptsAccount
+    ? Math.max(activeAccountCount(accounts, provider), signsInInSession ? 1 : 0)
     : 0;
   // Each readable stored key counts; a status without a key list (a caller that may not read keys)
   // counts one.
