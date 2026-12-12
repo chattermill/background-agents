@@ -165,12 +165,21 @@ function withClassifier(
   return { ...global, defaults: { classificationModel, ...global.defaults } };
 }
 
+function getClassificationModelPicker() {
+  return screen.getByRole("combobox", { name: /^Classification model / });
+}
+
 async function chooseClassificationModel(
   user: ReturnType<typeof userEvent.setup>,
   name = "Claude Haiku 4.5"
 ) {
-  await user.click(screen.getByRole("combobox", { name: "Classification model" }));
-  await user.click(await within(await screen.findByRole("listbox")).findByRole("option", { name }));
+  await user.click(getClassificationModelPicker());
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await user.click(
+    await within(await screen.findByRole("listbox")).findByRole("option", {
+      name: new RegExp(`^${escaped}`),
+    })
+  );
 }
 
 function environment(id: string, name: string): Environment {
@@ -367,6 +376,51 @@ describe("SlackIntegrationSettings", () => {
     });
     // The routing editor merges against this saved cache snapshot.
     expect(lastSeeded("/api/integration-settings/slack")).toEqual(body);
+  });
+
+  it("toggling require linked GitHub account on and saving sends requireLinkedGitHub: true", async () => {
+    const user = userEvent.setup();
+    setupSWR({ global: null });
+    fetchMock.mockResolvedValue(okJson({}));
+
+    render(<SlackIntegrationSettings />);
+    const githubSwitch = screen.getByRole("switch", { name: /require linked github account/i });
+    expect(githubSwitch).toHaveAttribute("aria-checked", "false");
+
+    await chooseClassificationModel(user);
+    await user.click(githubSwitch);
+    expect(githubSwitch).toHaveAttribute("aria-checked", "true");
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/integration-settings/slack");
+    expect(init.method).toBe("PUT");
+    const body = JSON.parse(init.body as string) as { settings: SlackGlobalConfig };
+    expect(body.settings.defaults).toEqual({
+      classificationModel: CLASSIFIER_MODEL,
+      agentNotificationsEnabled: false,
+      requireLinkedGitHub: true,
+      mentionsPolicy: "allow",
+      unboundChannels: "workspace",
+    });
+  });
+
+  it("toggling require linked GitHub account off omits requireLinkedGitHub on save", async () => {
+    const user = userEvent.setup();
+    setupSWR({ global: { defaults: { requireLinkedGitHub: true } } });
+    fetchMock.mockResolvedValue(okJson({}));
+
+    render(<SlackIntegrationSettings />);
+    const githubSwitch = screen.getByRole("switch", { name: /require linked github account/i });
+    expect(githubSwitch).toHaveAttribute("aria-checked", "true");
+
+    await user.click(githubSwitch);
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    const [, init] = fetchMock.mock.calls[0];
+    const body = JSON.parse(init.body as string) as { settings: SlackGlobalConfig };
+    expect(body.settings.defaults).not.toHaveProperty("requireLinkedGitHub");
   });
 
   it("changing mentions policy radio sends the new value on save", async () => {
@@ -1144,10 +1198,10 @@ describe("SlackIntegrationSettings harness", () => {
 
 describe("SlackIntegrationSettings classification model", () => {
   async function classifierOptionNames(user: ReturnType<typeof userEvent.setup>) {
-    await user.click(screen.getByRole("combobox", { name: "Classification model" }));
+    await user.click(getClassificationModelPicker());
     const names = within(screen.getByRole("listbox"))
       .getAllByRole("option")
-      .map((option) => option.textContent);
+      .map((option) => option.querySelector("span")?.textContent ?? option.textContent);
     await user.keyboard("{Escape}");
     return names;
   }
@@ -1165,6 +1219,10 @@ describe("SlackIntegrationSettings classification model", () => {
     expect(names).toContain("Claude Haiku 4.5");
     expect(names.some((name) => name?.startsWith("GPT"))).toBe(false);
     expect(names.some((name) => name?.startsWith("Noop"))).toBe(false);
+
+    await user.click(getClassificationModelPicker());
+    expect(within(screen.getByRole("listbox")).getByText("Fast and efficient")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
     expect(
       screen.getByText(/OpenAI is connected by subscription only, so its models are not offered/)
     ).toBeInTheDocument();
@@ -1189,7 +1247,7 @@ describe("SlackIntegrationSettings classification model", () => {
     expect(
       within(notice).getByRole("link", { name: "Settings › Model Providers" })
     ).toHaveAttribute("href", "/settings?tab=model-providers");
-    expect(screen.getByRole("combobox", { name: "Classification model" })).toBeDisabled();
+    expect(getClassificationModelPicker()).toBeDisabled();
   });
 
   it("requires a classification model before saving", async () => {
@@ -1221,9 +1279,7 @@ describe("SlackIntegrationSettings classification model", () => {
     fetchMock.mockResolvedValue(okJson({}));
     render(<SlackIntegrationSettings />);
 
-    expect(screen.getByRole("combobox", { name: "Classification model" })).toHaveTextContent(
-      "GPT 5.4 (OpenAI API key needed)"
-    );
+    expect(getClassificationModelPicker()).toHaveTextContent("GPT 5.4 (OpenAI API key needed)");
     expect(
       screen.getByText(/subscriptions can't be used for classification/, {
         selector: "p[role=status]",
@@ -1355,8 +1411,8 @@ describe("SlackIntegrationSettings classification model", () => {
     );
     render(<SlackIntegrationSettings />);
     const controls = [
-      screen.getByRole("combobox", { name: "Classification model" }),
-      screen.getByRole("switch"),
+      getClassificationModelPicker(),
+      ...screen.getAllByRole("switch"),
       screen.getByRole("combobox", { name: /unbound channels/i }),
       screen.getByRole("combobox", { name: "Default model" }),
       screen.getByLabelText("Session Instructions"),
@@ -1578,7 +1634,7 @@ describe("SlackIntegrationSettings classification model", () => {
     setupSWR({ global: null });
     render(<SlackIntegrationSettings />);
 
-    expect(screen.getByRole("combobox", { name: "Classification model" })).toBeDisabled();
+    expect(getClassificationModelPicker()).toBeDisabled();
     expect(screen.queryByText(/Connection status is unavailable/)).not.toBeInTheDocument();
   });
 
