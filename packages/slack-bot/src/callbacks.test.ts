@@ -1,8 +1,11 @@
 import { TEST_MODELS } from "@open-inspect/shared/models";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import type * as ActivityStatusModule from "./activity-status";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { computeHmacHex } from "@open-inspect/shared/auth";
 import { callbacksRouter } from "./callbacks";
+import { setAgentSessionStatusBestEffort } from "./activity-status";
+import { updateTurnProgress } from "./progress/progress-message";
 import { markCompletionPosted } from "./completion/delivery-ledger";
 import { slackCompletionDeliveryId } from "./completion/job";
 import { makeExecutionContext as makeCtx } from "./test-helpers";
@@ -12,6 +15,20 @@ import {
   lookupThreadSession,
   storeThreadSession,
 } from "./sessions/thread-session-store";
+
+vi.mock("./activity-status", async (importOriginal) => ({
+  ...(await importOriginal<typeof ActivityStatusModule>()),
+  setAgentSessionStatusBestEffort: vi.fn(),
+}));
+vi.mock("./progress/progress-message", () => ({ updateTurnProgress: vi.fn(async () => {}) }));
+
+// Real by default; the thread_closed tests stub the status write to count only the notice.
+beforeEach(async () => {
+  const actual = await vi.importActual<typeof ActivityStatusModule>("./activity-status");
+  vi.mocked(setAgentSessionStatusBestEffort).mockImplementation(
+    actual.setAgentSessionStatusBestEffort
+  );
+});
 
 function memoryKv(): KVNamespace {
   const store = new Map<string, string>();
@@ -69,6 +86,7 @@ async function signPayload<T extends Record<string, unknown>>(
 async function makeToolCallPayload(
   overrides: Partial<{
     sessionId: string;
+    messageId: string;
     tool: string;
     args: Record<string, unknown>;
     callId: string;
@@ -204,14 +222,9 @@ describe("POST /callbacks/tool_call", () => {
     expect(ctx.waitUntil).not.toHaveBeenCalled();
   });
 
-  it("accepts signed tool calls and updates the Slack assistant thread status", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      })
-    );
-    const payload = await makeToolCallPayload();
+  it("accepts signed tool calls and updates the turn's progress message", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const payload = await makeToolCallPayload({ messageId: "msg-1" });
     const { response, ctx } = await postToolCall(payload);
 
     expect(response.status).toBe(200);
@@ -220,19 +233,25 @@ describe("POST /callbacks/tool_call", () => {
 
     await flushWaitUntil(ctx);
 
-    expect(fetchMock).toHaveBeenCalledWith("https://slack.com/api/assistant.threads.setStatus", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer xoxb-test",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        channel_id: "C123",
-        thread_ts: "111.222",
-        status: "Working...",
-        loading_messages: ["Reading src/auth.ts"],
-      }),
+    expect(updateTurnProgress).toHaveBeenCalledWith(expect.anything(), {
+      sessionId: "session-1",
+      messageId: "msg-1",
+      channel: "C123",
+      threadTs: "111.222",
+      traceId: expect.any(String),
     });
+    // The session status is set at turn start and on activity refreshes, not per tool call.
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("skips the progress message for tool calls without a turn", async () => {
+    vi.mocked(updateTurnProgress).mockClear();
+    const payload = await makeToolCallPayload();
+    const { response, ctx } = await postToolCall(payload);
+
+    expect(response.status).toBe(200);
+    await flushWaitUntil(ctx);
+    expect(updateTurnProgress).not.toHaveBeenCalled();
   });
 
   it("rejects signed payloads with malformed Slack context", async () => {
@@ -361,11 +380,10 @@ describe("POST /callbacks/activity", () => {
     expect(response.status).toBe(200);
 
     await flushWaitUntil(ctx);
-    expect(slackCall(fetchMock, "assistant.threads.setStatus")?.body).toEqual({
+    expect(slackCall(fetchMock, "agents.sessions.setStatus")?.body).toEqual({
       channel_id: "C123",
       thread_ts: "111.222",
-      status: "Working...",
-      loading_messages: ["Working..."],
+      status: "processing",
     });
   });
 
@@ -481,6 +499,7 @@ describe("POST /callbacks/activity", () => {
 });
 
 describe("POST /callbacks/thread_closed", () => {
+  beforeEach(() => vi.mocked(setAgentSessionStatusBestEffort).mockResolvedValue(undefined));
   afterEach(() => vi.restoreAllMocks());
   const closureKey = "thread-closed:C123:111.222:session-1";
   const noticeKey = `${closureKey}:notice`;

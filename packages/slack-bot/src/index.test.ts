@@ -265,12 +265,13 @@ describe("POST /events", () => {
     await flushWaitUntil(ctx, 1);
     expect(ctx.waitUntil).toHaveBeenCalledTimes(4);
 
-    expect(statusFetchBodies(slackFetch)).toContainEqual({
-      channel_id: "C123",
-      thread_ts: "111.222",
-      status: "Starting...",
-      loading_messages: ["Starting..."],
-    });
+    expect(statusFetchBodies(slackFetch)).toContainEqual(
+      expect.objectContaining({
+        channel_id: "C123",
+        thread_ts: "111.222",
+        status: "processing",
+      })
+    );
     expect(startingStatusBodies(slackFetch)).toHaveLength(3);
     expect(order.indexOf("status")).toBeLessThan(order.indexOf("session"));
     expect(mockGetUserInfo).toHaveBeenCalledOnce();
@@ -790,12 +791,13 @@ describe("POST /events", () => {
     expect(response.status).toBe(200);
     await flushWaitUntil(ctx);
 
-    expect(statusFetchBodies(slackFetch)).toContainEqual({
-      channel_id: "D123",
-      thread_ts: "444.555",
-      status: "Starting...",
-      loading_messages: ["Starting..."],
-    });
+    expect(statusFetchBodies(slackFetch)).toContainEqual(
+      expect.objectContaining({
+        channel_id: "D123",
+        thread_ts: "444.555",
+        status: "processing",
+      })
+    );
     expect(startingStatusBodies(slackFetch)).toHaveLength(3);
     expect(order.indexOf("status")).toBeLessThan(order.indexOf("session"));
     expect(sessionFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([
@@ -1648,12 +1650,13 @@ describe("POST /events", () => {
     expect(response.status).toBe(200);
     await flushWaitUntil(ctx);
 
-    expect(statusFetchBodies(slackFetch)).toContainEqual({
-      channel_id: "C123",
-      thread_ts: "111.222",
-      status: "Starting...",
-      loading_messages: ["Starting..."],
-    });
+    expect(statusFetchBodies(slackFetch)).toContainEqual(
+      expect.objectContaining({
+        channel_id: "C123",
+        thread_ts: "111.222",
+        status: "processing",
+      })
+    );
     expect(order.indexOf("status")).toBeLessThan(order.indexOf("prompt"));
     expect(order).not.toContain("session");
 
@@ -3299,12 +3302,13 @@ describe("POST /interactions", () => {
     await flushWaitUntil(ctx, 1);
     expect(ctx.waitUntil).toHaveBeenCalledTimes(3);
 
-    expect(statusFetchBodies(slackFetch)).toContainEqual({
-      channel_id: "C123",
-      thread_ts: "111.222",
-      status: "Starting...",
-      loading_messages: ["Starting..."],
-    });
+    expect(statusFetchBodies(slackFetch)).toContainEqual(
+      expect.objectContaining({
+        channel_id: "C123",
+        thread_ts: "111.222",
+        status: "processing",
+      })
+    );
     expect(startingStatusBodies(slackFetch)).toHaveLength(2);
     expect(order.indexOf("repos")).toBeLessThan(order.indexOf("status"));
     expect(order.indexOf("status")).toBeLessThan(order.indexOf("session"));

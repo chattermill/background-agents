@@ -348,3 +348,41 @@ export async function sendPrompt(
     return { ok: false, reason: "transient" };
   }
 }
+
+export type StopSessionResult = "stopped" | "forbidden" | "not_found" | "error";
+
+/**
+ * Stop a session's running turn as `slack:<userId>`. The control plane's
+ * `lifecycle` permission decides whether that person may stop it.
+ */
+export async function stopSession(
+  env: ControlPlaneEnv,
+  sessionId: string,
+  slackUserId: string,
+  traceId?: string
+): Promise<StopSessionResult> {
+  const base = { trace_id: traceId, session_id: sessionId, slack_user_id: slackUserId };
+  try {
+    const response = await signedControlPlaneFetch(
+      env,
+      {
+        method: "POST",
+        url: `https://internal/sessions/${encodeURIComponent(sessionId)}/stop`,
+        actor: `slack:${slackUserId}`,
+        traceId,
+      },
+      { signal: AbortSignal.timeout(OUTBOUND_REQUEST_TIMEOUT_MS) }
+    );
+    if (response.ok) return "stopped";
+    log.warn("control_plane.stop_session", { ...base, http_status: response.status });
+    if (response.status === 401 || response.status === 403) return "forbidden";
+    if (response.status === 404) return "not_found";
+    return "error";
+  } catch (error) {
+    log.warn("control_plane.stop_session", {
+      ...base,
+      error: error instanceof Error ? error : new Error(String(error)),
+    });
+    return "error";
+  }
+}

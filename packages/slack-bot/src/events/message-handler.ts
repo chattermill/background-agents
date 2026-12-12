@@ -484,7 +484,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
       return;
     }
     launchPlan = launchPlanFromTurn(resolvedTurn.turnPlan);
-    scheduleStartingStatus(scheduleBackground, env, channel, threadTs || ts, traceId);
+    scheduleStartingStatus(scheduleBackground, env, channel, threadTs || ts, traceId, messageText);
   }
 
   const [enrollment, threadHistory] = await Promise.all([
@@ -584,7 +584,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     blocks: ack.blocks,
   });
   const ackTs = ackResult.ok ? ackResult.ts : undefined;
-  scheduleStartingStatus(scheduleBackground, env, channel, threadKey, traceId);
+  scheduleStartingStatus(scheduleBackground, env, channel, threadKey, traceId, messageText);
   const sessionResult = await startSessionAndSendPrompt(env, {
     target: result.target,
     teamId,
@@ -651,7 +651,7 @@ export async function handleAppMention(
   const messageText = parsedFlags.ok ? parsedFlags.text : "";
   const threadKey = event.thread_ts || event.ts;
   if (messageText && parsedFlags.ok && !hasInlinePromptOptions(parsedFlags.options))
-    scheduleStartingStatus(scheduleBackground, env, event.channel, threadKey, traceId);
+    scheduleStartingStatus(scheduleBackground, env, event.channel, threadKey, traceId, messageText);
 
   // app_mention events don't carry the message's `files` array and may arrive
   // without its `attachments`, so when either is missing we recover the message

@@ -1,7 +1,7 @@
 import { getHarnessLabel, type HarnessId } from "@open-inspect/shared/harnesses";
 import { getModelDisplayName } from "@open-inspect/shared/models";
 import { escapeMrkdwnText } from "@open-inspect/shared/slack";
-import { setAssistantThreadStatusBestEffort } from "../activity-status";
+import { setAgentSessionStatusBestEffort } from "../activity-status";
 import type { ModelSelection } from "../inline-flags";
 import type { BackgroundTaskScheduler, Env } from "../types";
 
@@ -15,12 +15,15 @@ export function scheduleStartingStatus(
   env: Env,
   channel: string,
   threadTs: string,
-  traceId?: string
+  traceId?: string,
+  /** The request's text; Slack titles the session with its first line when this creates it. */
+  title?: string
 ): void {
   scheduleBackground(
-    setAssistantThreadStatusBestEffort(env, channel, threadTs, "Starting...", {
+    setAgentSessionStatusBestEffort(env, channel, threadTs, "processing", {
       event: "start",
       traceId,
+      title,
     })
   );
 }

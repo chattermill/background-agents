@@ -1355,6 +1355,10 @@ describe("CallbackNotificationService", () => {
         "https://internal/callbacks/tool_call",
         expect.anything()
       );
+      // The Slack bot keys its per-turn progress message by the turn.
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({
+        messageId: "msg-1",
+      });
 
       // Second call within 3s should be throttled
       await harness.service.notifyToolCall("msg-1", { type: "tool_call", tool: "read" });

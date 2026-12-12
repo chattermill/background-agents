@@ -37,6 +37,16 @@ describe("completion artifact type narrowing", () => {
     }
   );
 
+  it.each([
+    [{ tool: "read", args: { filePath: "src/auth.ts" } }, "Read src/auth.ts"],
+    [{ tool: "edit", args: { filePath: "src/auth.ts" } }, "Edited src/auth.ts"],
+    [{ tool: "write", args: { path: "notes.md" } }, "Created notes.md"],
+    [{ tool: "bash", args: { command: "npm test" } }, "Ran: npm test"],
+    [{ tool: "grep", args: { pattern: "TODO" } }, 'Searched for "TODO"'],
+  ])("summarizes OpenCode's lowercase tool names: %j", (data, summary) => {
+    expect(summarizeToolCall(data)).toEqual({ tool: data.tool, summary });
+  });
+
   it.each([null, undefined, ["README.md"], "README.md", 42])(
     "falls back to display defaults for malformed tool arguments: %s",
     (args) => {

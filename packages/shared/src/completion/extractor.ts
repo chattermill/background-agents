@@ -441,19 +441,21 @@ function isArtifactInEventRange(
 export function summarizeToolCall(data: Record<string, unknown>): ToolCallSummary {
   const tool = String(data.tool ?? "Unknown");
   const args = recordOrUndefined(data.args) ?? {};
+  // Claude Code names tools `Read` with `file_path`; OpenCode names them `read` with `filePath`.
+  const file = args.file_path ?? args.filePath ?? args.path ?? "file";
 
-  switch (tool) {
-    case "Read":
-      return { tool, summary: `Read ${args.file_path ?? "file"}` };
-    case "Edit":
-      return { tool, summary: `Edited ${args.file_path ?? "file"}` };
-    case "Write":
-      return { tool, summary: `Created ${args.file_path ?? "file"}` };
-    case "Bash": {
+  switch (tool.toLowerCase()) {
+    case "read":
+      return { tool, summary: `Read ${file}` };
+    case "edit":
+      return { tool, summary: `Edited ${file}` };
+    case "write":
+      return { tool, summary: `Created ${file}` };
+    case "bash": {
       const cmd = String(args.command ?? "").slice(0, 40);
       return { tool, summary: `Ran: ${cmd}${cmd.length >= 40 ? "..." : ""}` };
     }
-    case "Grep":
+    case "grep":
       return { tool, summary: `Searched for "${args.pattern ?? ""}"` };
     default:
       return { tool, summary: `Used ${tool}` };

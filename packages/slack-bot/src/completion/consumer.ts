@@ -1,6 +1,6 @@
 import type { Env } from "../types";
 import { createLogger } from "../logger";
-import { processSlackCompletion } from "./delivery";
+import { endSlackTurn, processSlackCompletion } from "./delivery";
 import { slackCompletionJobSchema } from "./job";
 
 const log = createLogger("completion-consumer");
@@ -37,5 +37,7 @@ export async function consumeSlackCompletions(
     }
     // An unhandled failure has unknown publication state. Only an explicit safe result permits replay.
     message.ack();
+    // Acked either way, so the turn is over in Slack too.
+    await endSlackTurn(parsed.data, env);
   }
 }

@@ -808,6 +808,8 @@ export class CallbackNotificationService {
 
     const callbackData = {
       sessionId,
+      // Slack keys its per-turn progress message by the turn; Linear's payload schema is strict.
+      ...(source === "linear" ? {} : { messageId }),
       tool,
       args: source === "linear" ? event.args : (event.args ?? EMPTY_TOOL_ARGS),
       callId,
