@@ -22,6 +22,7 @@ import { postMessage, updateMessage } from "@open-inspect/shared/slack";
 import type { ToolCallSummary } from "@open-inspect/shared/types/artifacts";
 import { z } from "zod";
 import { fetchToolCalls } from "../completion/extractor";
+import { slackRetryDelayMs } from "../activity-status";
 import { createLogger } from "../logger";
 import { isThreadSessionClosed } from "../sessions/thread-session-store";
 import type { Env } from "../types";
@@ -105,9 +106,18 @@ async function showEnding(
   toolCalls: ToolCallSummary[]
 ): Promise<void> {
   const rendered = renderProgress(toolCalls, outcome);
-  const result = await updateMessage(env.SLACK_BOT_TOKEN, turn.channel, ts, rendered.text, {
-    blocks: rendered.blocks,
-  });
+  const edit = () =>
+    updateMessage(env.SLACK_BOT_TOKEN, turn.channel, ts, rendered.text, {
+      blocks: rendered.blocks,
+    });
+  // Nothing settles the turn again once its completion is acknowledged, so a
+  // refused final edit gets one more try here.
+  let result = await edit();
+  const retryDelayMs = slackRetryDelayMs(result);
+  if (retryDelayMs !== null) {
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    result = await edit();
+  }
   if (!result.ok) {
     log.warn("slack.progress.settle", {
       ...logBase(turn),

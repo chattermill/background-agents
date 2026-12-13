@@ -105,8 +105,14 @@ export const STATUS_RETRY_DELAY_MS = 1_000;
 /** A rate limit asking for a longer wait than this is not retried. */
 export const MAX_STATUS_RETRY_DELAY_MS = 5_000;
 
-/** How long to wait before retrying a failed write, or null when it should not be retried. */
-function statusRetryDelayMs(result: AgentSessionStatusResult): number | null {
+/**
+ * How long to wait before retrying a failed Slack write, or null when it should
+ * not be retried: only a failure in transit, on Slack's side, or a short rate
+ * limit is worth one more try.
+ */
+export function slackRetryDelayMs(
+  result: { ok: true } | { ok: false; error: string; retryAfter?: number }
+): number | null {
   if (result.ok) return null;
   if (result.error === "ratelimited") {
     const delayMs = (result.retryAfter ?? STATUS_RETRY_DELAY_MS / 1000) * 1000;
@@ -153,7 +159,7 @@ export async function setAgentSessionStatusBestEffort(
         title: formatSessionTitle(meta.title),
       });
     let result = await write();
-    const retryDelayMs = statusRetryDelayMs(result);
+    const retryDelayMs = slackRetryDelayMs(result);
     if (retryDelayMs !== null) {
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
       result = await write();

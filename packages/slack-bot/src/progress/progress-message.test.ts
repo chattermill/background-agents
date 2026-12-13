@@ -198,7 +198,12 @@ describe("settleTurnProgress", () => {
     const env = memoryEnv();
     toolCalls("read");
     await updateTurnProgress(env, turn);
-    vi.mocked(updateMessage).mockResolvedValueOnce({ ok: false, error: "ratelimited" });
+    // Too long a wait to retry in place.
+    vi.mocked(updateMessage).mockResolvedValueOnce({
+      ok: false,
+      error: "ratelimited",
+      retryAfter: 30,
+    });
 
     await settleTurnProgress(env, turn, "done");
     // A late working edit stays out even though the final edit failed.
@@ -209,5 +214,31 @@ describe("settleTurnProgress", () => {
     await settleTurnProgress(env, turn, "done");
     expect(updateMessage).toHaveBeenCalledTimes(2);
     expect(planOf(updateMessage, 1).title).toBe("Finished");
+  });
+
+  it("retries a final edit refused on a short rate limit", async () => {
+    vi.useFakeTimers();
+    try {
+      const env = memoryEnv();
+      toolCalls("read");
+      await updateTurnProgress(env, turn);
+      vi.mocked(updateMessage).mockResolvedValueOnce({
+        ok: false,
+        error: "ratelimited",
+        retryAfter: 1,
+      });
+
+      const settle = settleTurnProgress(env, turn, "done");
+      await vi.runAllTimersAsync();
+      await settle;
+
+      expect(updateMessage).toHaveBeenCalledTimes(2);
+      expect(planOf(updateMessage, 1).title).toBe("Finished");
+      // Shown, so a later settle leaves it alone.
+      await settleTurnProgress(env, turn, "done");
+      expect(updateMessage).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
