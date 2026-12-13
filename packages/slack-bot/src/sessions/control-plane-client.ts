@@ -419,8 +419,10 @@ export async function readSessionWork(
     return messagePageSchema.parse(await response.json()).messages.length;
   };
   try {
-    const [pending, processing] = await Promise.all([countOf("pending"), countOf("processing")]);
-    return pending + processing > 0 ? "busy" : "idle";
+    // Pending first: a prompt dispatched between the reads is then seen as
+    // processing. Read concurrently, it could miss both.
+    if ((await countOf("pending")) > 0) return "busy";
+    return (await countOf("processing")) > 0 ? "busy" : "idle";
   } catch (error) {
     log.warn("control_plane.session_work", {
       trace_id: traceId,

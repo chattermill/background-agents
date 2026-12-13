@@ -285,6 +285,7 @@ export async function handleTargetSelection(
   const messageText = unattributedPrompt
     ? formatAttributedRequest(actor.senderLabel, message, unattributedPrompt.forwardedMessages)
     : message;
+  await startingStatus.written();
   const sessionResult = await startSessionAndSendPrompt(env, {
     target,
     teamId,

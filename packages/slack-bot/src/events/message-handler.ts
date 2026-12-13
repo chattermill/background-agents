@@ -375,6 +375,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     const interimContext = interimHistory
       ? formatInterimThreadContext(interimHistory.messages)
       : "";
+    await startingStatus.written();
     const promptResult = await deliverPrompt(env, {
       sessionId: existingSession.sessionId,
       content:
@@ -619,6 +620,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
   });
   const ackTs = ackResult.ok ? ackResult.ts : undefined;
   startingStatus.show(threadKey, content.title);
+  await startingStatus.written();
   const sessionResult = await startSessionAndSendPrompt(env, {
     target: result.target,
     teamId,

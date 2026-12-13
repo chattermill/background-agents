@@ -24,6 +24,12 @@ export interface StartingStatus {
    * may still be running and must keep the status.
    */
   clear(keep?: () => Promise<boolean>): void;
+  /**
+   * Settles once every status write so far has landed. A request awaits it
+   * before sending its prompt, so a slow `processing` write can't land after
+   * the turn it announced has already ended and set `active`.
+   */
+  written(): Promise<void>;
 }
 
 export function createStartingStatus(
@@ -62,6 +68,9 @@ export function createStartingStatus(
           traceId,
         });
       });
+    },
+    written() {
+      return (last ?? Promise.resolve()).catch(() => undefined);
     },
   };
 }

@@ -268,7 +268,10 @@ export async function fetchToolCallSummaries(
     cursor = parsed.data.hasMore ? parsed.data.cursor : undefined;
   } while (cursor);
 
-  return sortEventsChronologically(events)
+  // Pages come newest first in timeline order. Reversing keeps the endpoint's
+  // tie-break for events in the same millisecond, which sorting by id would not.
+  return events
+    .reverse()
     .filter((event) => event.type === "tool_call")
     .map((event) => summarizeToolCall(event.data));
 }

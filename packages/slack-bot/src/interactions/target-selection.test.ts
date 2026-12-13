@@ -40,7 +40,11 @@ vi.mock(import("@open-inspect/shared/slack"), async (importOriginal) => ({
   updateMessage: vi.fn(async () => ({ ok: true as const })),
 }));
 
-const startingStatus = vi.hoisted(() => ({ show: vi.fn(), clear: vi.fn() }));
+const startingStatus = vi.hoisted(() => ({
+  show: vi.fn(),
+  clear: vi.fn(),
+  written: vi.fn(async () => undefined),
+}));
 
 vi.mock("../messages/blocks", () => ({
   buildWorkingMessage: vi.fn(() => ({ text: "Starting work...", blocks: [] })),

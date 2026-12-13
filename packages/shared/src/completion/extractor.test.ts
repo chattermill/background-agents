@@ -856,6 +856,23 @@ describe("fetchToolCallSummaries", () => {
     }
   });
 
+  it("keeps the endpoint's order for calls in the same millisecond", async () => {
+    // Newest first, as the endpoint orders by timeline sequence: `read` ran
+    // before `bash` though its id sorts after.
+    const fetcher: ControlPlaneFetcher = {
+      fetch: async () =>
+        Response.json({
+          events: [
+            { id: "a", type: "tool_call", data: { tool: "bash" }, messageId: "m1", createdAt: 10 },
+            { id: "z", type: "tool_call", data: { tool: "read" }, messageId: "m1", createdAt: 10 },
+          ],
+          hasMore: false,
+        }),
+    };
+    const calls = await fetchToolCallSummaries(deps(fetcher), "s1", "m1");
+    expect(calls.map((call) => call.tool)).toEqual(["read", "bash"]);
+  });
+
   it("throws when a read fails", async () => {
     const fetcher: ControlPlaneFetcher = {
       fetch: async () => new Response("nope", { status: 503 }),
