@@ -423,6 +423,19 @@ describe("sig1 service-credential authentication", () => {
       }
     }
 
+    const slackWorkRead = await signedFetch({
+      service: "slack-bot",
+      method: "GET",
+      url: `https://test.local/sessions/${sessionId}/messages?status=pending&limit=1`,
+    });
+    expect(slackWorkRead.status).not.toBe(403);
+    const linearWorkRead = await signedFetch({
+      service: "linear-bot",
+      method: "GET",
+      url: `https://test.local/sessions/${sessionId}/messages?status=pending&limit=1`,
+    });
+    expect(linearWorkRead.status).toBe(403);
+
     const slackMedia = await signedFetch({
       service: "slack-bot",
       method: "GET",
