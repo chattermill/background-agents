@@ -20,10 +20,11 @@ export interface StartingStatus {
   show(threadTs: string, title?: string): void;
   /**
    * The request ended without starting a turn: take back the status it showed,
-   * if any. `keep` is asked first, for a request on a session whose own turn
-   * may still be running and must keep the status.
+   * if any. `next` is asked first, for a request on an existing session: it
+   * returns `keep` while the session's own turn is running or queued, or
+   * `closed` when the thread was closed to it.
    */
-  clear(keep?: () => Promise<boolean>): void;
+  clear(next?: () => Promise<"active" | "closed" | "keep">): void;
   /**
    * Settles once every status write so far has landed. A request awaits it
    * before sending its prompt, so a slow `processing` write can't land after
@@ -57,13 +58,14 @@ export function createStartingStatus(
         })
       );
     },
-    clear(keep) {
+    clear(next) {
       const threadTs = shownThreadTs;
       if (!threadTs) return;
       shownThreadTs = undefined;
       write(threadTs, async () => {
-        if (keep && (await keep())) return;
-        await setAgentSessionStatusBestEffort(env, channel, threadTs, "active", {
+        const status = next ? await next() : "active";
+        if (status === "keep") return;
+        await setAgentSessionStatusBestEffort(env, channel, threadTs, status, {
           event: "no_turn",
           traceId,
         });

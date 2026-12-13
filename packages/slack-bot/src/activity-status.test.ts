@@ -69,6 +69,7 @@ describe("setAgentSessionStatus", () => {
         status: "processing",
         title: "Fix login",
       }),
+      signal: expect.any(AbortSignal),
     });
   });
 

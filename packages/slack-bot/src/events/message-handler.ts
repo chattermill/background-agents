@@ -305,9 +305,12 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     // unless the session's own turn is still running or queued.
     const refused = () =>
       startingStatus.clear(async () => {
-        // A thread this refusal closed takes no further status, so skip the read.
-        if ((await lookupThreadSession(env, channel, threadTs))?.closed) return true;
-        return (await readSessionWork(env, existingSession.sessionId, channel, traceId)) === "busy";
+        // A thread this refusal closed takes only `closed`, which also removes
+        // the stop button its `processing` showed.
+        if ((await lookupThreadSession(env, channel, threadTs))?.closed) return "closed";
+        return (await readSessionWork(env, existingSession.sessionId, channel, traceId)) === "busy"
+          ? "keep"
+          : "active";
       });
     let turnPlan: ResolvedTurnPlan | undefined;
     if (hasInlineOverrides) {

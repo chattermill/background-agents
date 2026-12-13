@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as SlackModule from "@open-inspect/shared/slack";
 import { postMessage, updateMessage } from "@open-inspect/shared/slack";
+import { ProtectedReadError } from "@open-inspect/shared/completion/extractor";
 import { fetchToolCalls } from "../completion/extractor";
 import { closeThreadSession } from "../sessions/thread-session-store";
 import type { Env } from "../types";
@@ -240,5 +241,26 @@ describe("settleTurnProgress", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("leaves the message alone when the thread closed before the turn ended", async () => {
+    const env = memoryEnv();
+    toolCalls("read");
+    await updateTurnProgress(env, turn);
+    await closeThreadSession(env, "C123", "111.222", "session-1");
+
+    await settleTurnProgress(env, turn, "done");
+    expect(updateMessage).not.toHaveBeenCalled();
+  });
+
+  it("leaves the message alone when publication is denied", async () => {
+    const env = memoryEnv();
+    toolCalls("read");
+    await updateTurnProgress(env, turn);
+    vi.mocked(fetchToolCalls).mockRejectedValue(new ProtectedReadError("denied", 404));
+
+    await settleTurnProgress(env, turn, "done");
+    expect(fetchToolCalls).toHaveBeenCalledTimes(2);
+    expect(updateMessage).not.toHaveBeenCalled();
   });
 });

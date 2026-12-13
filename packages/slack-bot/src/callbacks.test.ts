@@ -450,8 +450,8 @@ describe("POST /callbacks/activity", () => {
   });
 
   it.each([
-    // A network failure is tried once more; a long rate limit is not.
-    ["network", 2],
+    // A refresh is never retried: the next one comes within a minute.
+    ["network", 1],
     ["rate_limit", 1],
   ] as const)("acknowledges a settled best-effort Slack failure: %s", async (failure, attempts) => {
     const fetchMock = vi.spyOn(globalThis, "fetch");

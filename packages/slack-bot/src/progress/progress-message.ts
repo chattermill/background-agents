@@ -18,6 +18,7 @@
  */
 
 import { createKvCacheStore } from "@open-inspect/shared/cache-store";
+import { ProtectedReadError } from "@open-inspect/shared/completion/extractor";
 import { postMessage, updateMessage } from "@open-inspect/shared/slack";
 import type { ToolCallSummary } from "@open-inspect/shared/types/artifacts";
 import { z } from "zod";
@@ -205,13 +206,20 @@ export async function settleTurnProgress(
     if (!recorded) await writeKey(env, turn, "ended", { outcome });
     const posted = await readPosted(env, turn);
     if (!posted) return;
+    // Publication rules hold for the final edit too: nothing in a closed thread.
+    if (await isThreadSessionClosed(env, turn.channel, turn.threadTs, turn.sessionId)) return;
     const read = () =>
       fetchToolCalls(env, turn.sessionId, turn.messageId, turn.channel, turn.traceId);
     // The final edit replaces the message's last state, so a failed read gets
     // one more try, and then an ending with no steps rather than none at all.
-    const calls = await read().catch(async () => {
+    // A denied read means publication was revoked: leave the message as it is.
+    const denied = (error: unknown) =>
+      error instanceof ProtectedReadError && error.kind === "denied";
+    const calls = await read().catch(async (error: unknown) => {
+      if (denied(error)) return null;
       await new Promise((resolve) => setTimeout(resolve, SETTLE_READ_RETRY_DELAY_MS));
-      return read().catch((error: unknown): ToolCallSummary[] => {
+      return read().catch((error: unknown): ToolCallSummary[] | null => {
+        if (denied(error)) return null;
         log.warn("slack.progress.settle", {
           ...base,
           outcome: "error",
@@ -220,6 +228,10 @@ export async function settleTurnProgress(
         return [];
       });
     });
+    if (!calls) {
+      log.info("slack.progress.settle", { ...base, outcome: "publication_denied" });
+      return;
+    }
     await showEnding(env, turn, posted.ts, recorded ?? outcome, calls);
   } catch (error) {
     log.warn("slack.progress.settle", {

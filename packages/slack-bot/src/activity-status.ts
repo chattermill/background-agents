@@ -9,6 +9,7 @@
 
 import { z } from "zod";
 import { createLogger } from "./logger";
+import { OUTBOUND_REQUEST_TIMEOUT_MS } from "./request-options";
 import type { Env } from "./types";
 import { isThreadSessionClosed, lookupThreadSession } from "./sessions/thread-session-store";
 
@@ -67,6 +68,7 @@ export async function setAgentSessionStatus(
         // Slack uses the title only when this call creates the session.
         ...(options.title ? { title: options.title } : {}),
       }),
+      signal: AbortSignal.timeout(STATUS_REQUEST_TIMEOUT_MS),
     });
   } catch {
     return { ok: false, error: "network_error" };
@@ -101,6 +103,11 @@ export async function setAgentSessionStatus(
 }
 
 /** Wait before the one retry of a status write that failed in transit or on Slack's side. */
+/**
+ * Deadline for one status write. Short, so an activity refresh with its write
+ * finishes inside the control plane's completion fence.
+ */
+export const STATUS_REQUEST_TIMEOUT_MS = Math.min(3_000, OUTBOUND_REQUEST_TIMEOUT_MS);
 export const STATUS_RETRY_DELAY_MS = 1_000;
 /** A rate limit asking for a longer wait than this is not retried. */
 export const MAX_STATUS_RETRY_DELAY_MS = 5_000;
@@ -159,7 +166,9 @@ export async function setAgentSessionStatusBestEffort(
         title: formatSessionTitle(meta.title),
       });
     let result = await write();
-    const retryDelayMs = slackRetryDelayMs(result);
+    // A refresh is not retried: the next one comes within a minute, and a late
+    // retry could land after the turn has ended and set `active`.
+    const retryDelayMs = meta.event === "refresh" ? null : slackRetryDelayMs(result);
     if (retryDelayMs !== null) {
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
       result = await write();
