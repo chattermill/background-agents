@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as SlackModule from "@open-inspect/shared/slack";
 import { postEphemeral } from "@open-inspect/shared/slack";
 import { setAgentSessionStatusBestEffort } from "../activity-status";
-import { enrollActor, stopSession } from "../sessions/control-plane-client";
+import { enrollActor, readSessionWork, stopSession } from "../sessions/control-plane-client";
 import { lookupThreadSession } from "../sessions/thread-session-store";
 import type { Env } from "../types";
 import { resolveSlackActorIdentity } from "../user-identity";
@@ -15,6 +15,7 @@ vi.mock("@open-inspect/shared/slack", async (importOriginal) => ({
 vi.mock("../activity-status", () => ({ setAgentSessionStatusBestEffort: vi.fn() }));
 vi.mock("../sessions/control-plane-client", () => ({
   enrollActor: vi.fn(),
+  readSessionWork: vi.fn(),
   stopSession: vi.fn(),
 }));
 vi.mock("../sessions/thread-session-store", () => ({ lookupThreadSession: vi.fn() }));
@@ -38,6 +39,7 @@ beforeEach(() => {
     displayName: "Ajan",
   });
   vi.mocked(enrollActor).mockResolvedValue("enrolled");
+  vi.mocked(readSessionWork).mockResolvedValue("idle");
   vi.mocked(postEphemeral).mockResolvedValue({ ok: true } as never);
 });
 
@@ -56,40 +58,58 @@ describe("handleAgentSessionStopped", () => {
     expect(postEphemeral).not.toHaveBeenCalled();
   });
 
-  it("clears the indicator when the session is already gone", async () => {
-    vi.mocked(stopSession).mockResolvedValue("not_found");
+  it("keeps the status and says so when a queued request will still run", async () => {
+    vi.mocked(stopSession).mockResolvedValue("stopped");
+    vi.mocked(readSessionWork).mockResolvedValue("busy");
     await handleAgentSessionStopped(event, env, "trace-1");
-    expect(setAgentSessionStatusBestEffort).toHaveBeenCalledOnce();
-    expect(postEphemeral).not.toHaveBeenCalled();
+    expect(readSessionWork).toHaveBeenCalledWith(env, "session-1", "C123", "trace-1");
+    expect(setAgentSessionStatusBestEffort).not.toHaveBeenCalled();
+    expect(postEphemeral).toHaveBeenCalledWith(
+      "xoxb-test",
+      "C123",
+      "U123",
+      expect.stringContaining("queued"),
+      { thread_ts: "111.222" }
+    );
   });
 
-  it("clears the indicator of a thread whose session is closed", async () => {
+  it("marks a thread whose session is closed as closed", async () => {
     vi.mocked(lookupThreadSession).mockResolvedValue({
       sessionId: "session-1",
       closed: true,
     } as Awaited<ReturnType<typeof lookupThreadSession>>);
     await handleAgentSessionStopped(event, env, "trace-1");
     expect(stopSession).not.toHaveBeenCalled();
-    expect(setAgentSessionStatusBestEffort).toHaveBeenCalledOnce();
+    // `active` would be skipped for a closed thread; `closed` is not.
+    expect(setAgentSessionStatusBestEffort).toHaveBeenCalledWith(env, "C123", "111.222", "closed", {
+      event: "stopped",
+      traceId: "trace-1",
+      sessionId: undefined,
+    });
     expect(postEphemeral).not.toHaveBeenCalled();
   });
 
-  it("keeps a session that is still starting processing and asks the person to retry", async () => {
+  it("clears a thread with no session yet and says nothing was stopped", async () => {
     vi.mocked(lookupThreadSession).mockResolvedValue(null);
     await handleAgentSessionStopped(event, env, "trace-1");
     expect(stopSession).not.toHaveBeenCalled();
-    expect(setAgentSessionStatusBestEffort).not.toHaveBeenCalled();
+    expect(setAgentSessionStatusBestEffort).toHaveBeenCalledWith(env, "C123", "111.222", "active", {
+      event: "stopped",
+      traceId: "trace-1",
+      sessionId: undefined,
+    });
     expect(postEphemeral).toHaveBeenCalledWith(
       "xoxb-test",
       "C123",
       "U123",
-      expect.stringContaining("still starting"),
+      expect.stringContaining("hasn't started yet"),
       { thread_ts: "111.222" }
     );
   });
 
   it.each([
     ["the control plane refuses", "enrolled", "forbidden", "permission"],
+    ["the session is hidden from the person", "enrolled", "not_found", "permission"],
     ["the person cannot be enrolled", "admission_denied", undefined, "permission"],
     ["the stop fails", "enrolled", "error", "couldn't stop"],
     ["enrollment is unavailable", "unavailable", undefined, "couldn't stop"],

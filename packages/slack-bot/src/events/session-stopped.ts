@@ -11,7 +11,7 @@
 import { postEphemeral } from "@open-inspect/shared/slack";
 import { setAgentSessionStatusBestEffort } from "../activity-status";
 import { createLogger } from "../logger";
-import { enrollActor, stopSession } from "../sessions/control-plane-client";
+import { enrollActor, readSessionWork, stopSession } from "../sessions/control-plane-client";
 import { lookupThreadSession } from "../sessions/thread-session-store";
 import type { Env } from "../types";
 import { resolveSlackActorIdentity } from "../user-identity";
@@ -22,8 +22,10 @@ export const AGENT_SESSION_STOPPED_EVENT = "agent_session_stopped";
 
 const FORBIDDEN_NOTICE = "You don't have permission to stop this session.";
 const ERROR_NOTICE = "I couldn't stop the session. Try again, or stop it from the web app.";
-const STARTING_NOTICE =
-  "The session is still starting, so there is nothing to stop yet. Try again in a moment.";
+const NOT_STARTED_NOTICE =
+  "The session hasn't started yet, so there was nothing to stop. If it starts, you can stop it then.";
+const QUEUED_NOTICE =
+  "I stopped what was running, but another request is queued and will run next. Stop it again once it starts.";
 
 export async function handleAgentSessionStopped(
   event: { channel: string; thread_ts: string; user: string },
@@ -40,8 +42,8 @@ export async function handleAgentSessionStopped(
       log.warn("slack.agent_session_stopped.notice", { ...base, slack_error: posted?.error });
     }
   };
-  const setActive = (sessionId?: string) =>
-    setAgentSessionStatusBestEffort(env, channel, threadTs, "active", {
+  const setStatus = (status: "active" | "closed", sessionId?: string) =>
+    setAgentSessionStatusBestEffort(env, channel, threadTs, status, {
       event: "stopped",
       traceId,
       sessionId,
@@ -50,16 +52,19 @@ export async function handleAgentSessionStopped(
   const mapping = await lookupThreadSession(env, channel, threadTs);
   if (mapping?.closed) {
     // The thread's session is finished; only the indicator is left to clear.
+    // `closed` is the one status a closed thread still takes.
     log.info("slack.agent_session_stopped", { ...base, outcome: "closed" });
-    await setActive();
+    await setStatus("closed");
     return;
   }
   if (!mapping) {
-    // The bot shows `processing` before the session exists, and a launch in
-    // progress can't be stopped yet. Clearing the indicator here would hide a
-    // session that is about to run, so it stays and the user is told to retry.
-    log.info("slack.agent_session_stopped", { ...base, outcome: "starting" });
-    await notify(STARTING_NOTICE);
+    // No session yet: a launch failed, or one is still starting and can't be
+    // stopped. Clear the indicator either way, so a failed launch can't leave it
+    // stuck; a launch that does start shows `processing` again with its first
+    // activity refresh.
+    log.info("slack.agent_session_stopped", { ...base, outcome: "no_session" });
+    await setStatus("active");
+    await notify(NOT_STARTED_NOTICE);
     return;
   }
 
@@ -77,11 +82,17 @@ export async function handleAgentSessionStopped(
     outcome: result,
   });
 
-  if (result === "stopped" || result === "not_found") {
+  if (result === "stopped") {
+    // Stop ends the running turn only; a queued prompt still runs after it.
+    if ((await readSessionWork(env, mapping.sessionId, channel, traceId)) === "busy") {
+      await notify(QUEUED_NOTICE);
+      return;
+    }
     // The turn's completion settles its progress message as stopped.
-    await setActive(mapping.sessionId);
+    await setStatus("active", mapping.sessionId);
     return;
   }
-  // The session keeps running, so it stays `processing`.
-  await notify(result === "forbidden" ? FORBIDDEN_NOTICE : ERROR_NOTICE);
+  // The session keeps running, so it stays `processing`. The control plane
+  // answers 404 to someone who may not read the session, so that is a refusal.
+  await notify(result === "error" ? ERROR_NOTICE : FORBIDDEN_NOTICE);
 }

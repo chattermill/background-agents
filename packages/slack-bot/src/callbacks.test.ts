@@ -244,6 +244,26 @@ describe("POST /callbacks/tool_call", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("posts no progress message in an automation thread", async () => {
+    vi.mocked(updateTurnProgress).mockClear();
+    const payload = await makeToolCallPayload({
+      messageId: "msg-1",
+      context: {
+        source: "slack",
+        channel: "C123",
+        threadTs: "111.222",
+        repoFullName: "acme/app",
+        model: TEST_MODELS.default,
+        automationId: "auto-1",
+      },
+    });
+    const { response, ctx } = await postToolCall(payload);
+
+    expect(response.status).toBe(200);
+    await flushWaitUntil(ctx);
+    expect(updateTurnProgress).not.toHaveBeenCalled();
+  });
+
   it("skips the progress message for tool calls without a turn", async () => {
     vi.mocked(updateTurnProgress).mockClear();
     const payload = await makeToolCallPayload();
@@ -429,21 +449,25 @@ describe("POST /callbacks/activity", () => {
     expect(ctx.waitUntil).not.toHaveBeenCalled();
   });
 
-  it.each(["network", "rate_limit"])(
-    "acknowledges a settled best-effort Slack failure: %s",
-    async (failure) => {
-      const fetchMock = vi.spyOn(globalThis, "fetch");
-      if (failure === "network") fetchMock.mockRejectedValue(new Error("network down"));
-      else fetchMock.mockResolvedValue(new Response(null, { status: 429 }));
-      const { response, ctx } = await postCallback(
-        "/callbacks/activity",
-        await signPayload(activityData())
+  it.each([
+    // A network failure is tried once more; a long rate limit is not.
+    ["network", 2],
+    ["rate_limit", 1],
+  ] as const)("acknowledges a settled best-effort Slack failure: %s", async (failure, attempts) => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    if (failure === "network") fetchMock.mockRejectedValue(new Error("network down"));
+    else
+      fetchMock.mockResolvedValue(
+        new Response(null, { status: 429, headers: { "retry-after": "30" } })
       );
-      expect(response.status).toBe(200);
-      expect(fetchMock).toHaveBeenCalledOnce();
-      expect(ctx.waitUntil).not.toHaveBeenCalled();
-    }
-  );
+    const { response, ctx } = await postCallback(
+      "/callbacks/activity",
+      await signPayload(activityData())
+    );
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(attempts);
+    expect(ctx.waitUntil).not.toHaveBeenCalled();
+  });
 
   it("rejects a payload signed with the wrong secret", async () => {
     const fetchMock = okFetchMock();

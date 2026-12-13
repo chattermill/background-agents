@@ -326,7 +326,6 @@ export async function handleTargetSelection(
     await announceLaunchedSession(
       env,
       { channel, threadTs: threadKey, ackTs, ownerUserId: userId, session: sessionResult },
-      scheduleBackground,
       traceId
     );
   }

@@ -583,7 +583,8 @@ async function handleToolCallCallback(
     thread_ts: context.threadTs,
   };
 
-  if (payload.messageId) {
+  // An automation thread's run may decide to post nothing, so it gets no plan.
+  if (payload.messageId && !context.automationId) {
     await updateTurnProgress(env, {
       sessionId: payload.sessionId,
       messageId: payload.messageId,

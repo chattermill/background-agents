@@ -5,6 +5,7 @@ import { getResponseFileArtifacts } from "../types/artifacts";
 import {
   buildAgentResponseFromEvents,
   extractAgentResponse,
+  fetchToolCallSummaries,
   ProtectedReadError,
   summarizeToolCall,
   toArtifactType,
@@ -798,5 +799,69 @@ describe("generated file completion extraction", () => {
         metadata: { number: 1 },
       },
     ]);
+  });
+});
+
+describe("fetchToolCallSummaries", () => {
+  const deps = (fetcher: ControlPlaneFetcher) => ({
+    fetcher,
+    auth: { service: "slack-bot", secret: "test-secret" },
+    readPurpose: "slack-post" as const,
+  });
+
+  it("reads only tool-call events, across pages, in order", async () => {
+    const urls: URL[] = [];
+    const fetcher: ControlPlaneFetcher = {
+      async fetch(input) {
+        const url = new URL(String(input));
+        urls.push(url);
+        return url.searchParams.has("cursor")
+          ? Response.json({
+              events: [
+                {
+                  id: "tool:1",
+                  type: "tool_call",
+                  data: { tool: "bash", args: { command: "npm test" } },
+                  messageId: "m1",
+                  createdAt: 10,
+                },
+              ],
+              hasMore: false,
+            })
+          : Response.json({
+              events: [
+                {
+                  id: "tool:2",
+                  type: "tool_call",
+                  data: { tool: "read", args: { filePath: "README.md" } },
+                  messageId: "m1",
+                  createdAt: 20,
+                },
+              ],
+              hasMore: true,
+              cursor: "next",
+            });
+      },
+    };
+
+    const calls = await fetchToolCallSummaries(deps(fetcher), "s1", "m1", "trace", "slack:C123");
+
+    expect(calls.map((call) => call.tool)).toEqual(["bash", "read"]);
+    expect(urls.map((url) => url.pathname)).toEqual(["/sessions/s1/events", "/sessions/s1/events"]);
+    for (const url of urls) {
+      expect(url.searchParams.get("type")).toBe("tool_call");
+      expect(url.searchParams.get("message_id")).toBe("m1");
+      expect(url.searchParams.get("channel")).toBe("slack:C123");
+      expect(url.searchParams.get("purpose")).toBe("slack-post");
+    }
+  });
+
+  it("throws when a read fails", async () => {
+    const fetcher: ControlPlaneFetcher = {
+      fetch: async () => new Response("nope", { status: 503 }),
+    };
+    await expect(fetchToolCallSummaries(deps(fetcher), "s1", "m1")).rejects.toBeInstanceOf(
+      ProtectedReadError
+    );
   });
 });

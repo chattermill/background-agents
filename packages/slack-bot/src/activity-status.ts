@@ -100,9 +100,29 @@ export async function setAgentSessionStatus(
   }
 }
 
+/** Wait before the one retry of a status write that failed in transit or on Slack's side. */
+export const STATUS_RETRY_DELAY_MS = 1_000;
+/** A rate limit asking for a longer wait than this is not retried. */
+export const MAX_STATUS_RETRY_DELAY_MS = 5_000;
+
+/** How long to wait before retrying a failed write, or null when it should not be retried. */
+function statusRetryDelayMs(result: AgentSessionStatusResult): number | null {
+  if (result.ok) return null;
+  if (result.error === "ratelimited") {
+    const delayMs = (result.retryAfter ?? STATUS_RETRY_DELAY_MS / 1000) * 1000;
+    return delayMs <= MAX_STATUS_RETRY_DELAY_MS ? delayMs : null;
+  }
+  if (result.error === "network_error" || /^http_5\d\d$/.test(result.error)) {
+    return STATUS_RETRY_DELAY_MS;
+  }
+  return null;
+}
+
 /**
  * Set the thread's session status, never throwing. A thread closed to this
- * session is left alone, except to mark it `closed`.
+ * session is left alone, except to mark it `closed`. A write that fails in
+ * transit, on Slack's side or on a short rate limit is tried once more: a
+ * `processing` status left behind lasts an hour, since Slack never clears it.
  */
 export async function setAgentSessionStatusBestEffort(
   env: Env,
@@ -128,9 +148,16 @@ export async function setAgentSessionStatusBestEffort(
         : (await lookupThreadSession(env, channel, threadTs))?.closed;
       if (closed) return;
     }
-    const result = await setAgentSessionStatus(env.SLACK_BOT_TOKEN, channel, threadTs, status, {
-      title: formatSessionTitle(meta.title),
-    });
+    const write = () =>
+      setAgentSessionStatus(env.SLACK_BOT_TOKEN, channel, threadTs, status, {
+        title: formatSessionTitle(meta.title),
+      });
+    let result = await write();
+    const retryDelayMs = statusRetryDelayMs(result);
+    if (retryDelayMs !== null) {
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+      result = await write();
+    }
     if (result.ok) {
       log.info(eventName, {
         ...base,

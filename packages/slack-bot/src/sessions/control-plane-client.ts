@@ -386,3 +386,47 @@ export async function stopSession(
     return "error";
   }
 }
+
+/** Whether a session has a turn running or waiting to run. */
+export type SessionWork = "busy" | "idle" | "unknown";
+
+const messagePageSchema = z.object({ messages: z.array(z.unknown()) });
+
+/**
+ * Read whether the session has a turn running or queued, as the channel's
+ * publisher. Slack's session status must only leave `processing` when nothing
+ * is: a turn ending or being stopped says nothing about a follow-up queued
+ * behind it.
+ */
+export async function readSessionWork(
+  env: ControlPlaneEnv,
+  sessionId: string,
+  channel: string,
+  traceId?: string
+): Promise<SessionWork> {
+  const countOf = async (status: "pending" | "processing") => {
+    const url = new URL(`https://internal/sessions/${encodeURIComponent(sessionId)}/messages`);
+    url.searchParams.set("status", status);
+    url.searchParams.set("limit", "1");
+    url.searchParams.set("channel", `slack:${channel}`);
+    url.searchParams.set("purpose", "slack-post");
+    const response = await signedControlPlaneFetch(
+      env,
+      { method: "GET", url: url.toString(), traceId },
+      { signal: AbortSignal.timeout(OUTBOUND_REQUEST_TIMEOUT_MS) }
+    );
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return messagePageSchema.parse(await response.json()).messages.length;
+  };
+  try {
+    const [pending, processing] = await Promise.all([countOf("pending"), countOf("processing")]);
+    return pending + processing > 0 ? "busy" : "idle";
+  } catch (error) {
+    log.warn("control_plane.session_work", {
+      trace_id: traceId,
+      session_id: sessionId,
+      error: error instanceof Error ? error : new Error(String(error)),
+    });
+    return "unknown";
+  }
+}

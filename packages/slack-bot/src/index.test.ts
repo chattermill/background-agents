@@ -108,6 +108,13 @@ async function flushWaitUntil(ctx: ReturnType<typeof makeCtx>, callIndex = 0): P
   await ctx.waitUntil.mock.calls[callIndex]?.[0];
 }
 
+/** Await every background task, including those scheduled while awaiting earlier ones. */
+async function flushAllWaitUntil(ctx: ReturnType<typeof makeCtx>): Promise<void> {
+  for (let index = 0; index < ctx.waitUntil.mock.calls.length; index++) {
+    await ctx.waitUntil.mock.calls[index]?.[0];
+  }
+}
+
 describe("POST /events", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -263,7 +270,7 @@ describe("POST /events", () => {
 
     await flushWaitUntil(ctx);
     await flushWaitUntil(ctx, 1);
-    expect(ctx.waitUntil).toHaveBeenCalledTimes(4);
+    expect(ctx.waitUntil).toHaveBeenCalledTimes(3);
 
     expect(statusFetchBodies(slackFetch)).toContainEqual(
       expect.objectContaining({
@@ -272,7 +279,7 @@ describe("POST /events", () => {
         status: "processing",
       })
     );
-    expect(startingStatusBodies(slackFetch)).toHaveLength(3);
+    expect(startingStatusBodies(slackFetch)).toHaveLength(2);
     expect(order.indexOf("status")).toBeLessThan(order.indexOf("session"));
     expect(mockGetUserInfo).toHaveBeenCalledOnce();
 
@@ -803,7 +810,7 @@ describe("POST /events", () => {
         status: "processing",
       })
     );
-    expect(startingStatusBodies(slackFetch)).toHaveLength(3);
+    expect(startingStatusBodies(slackFetch)).toHaveLength(2);
     expect(order.indexOf("status")).toBeLessThan(order.indexOf("session"));
     expect(sessionFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([
       expect.objectContaining({ teamId: null }),
@@ -2367,6 +2374,51 @@ describe("POST /events", () => {
     );
   });
 
+  it.each([
+    ["an idle session", [], ["processing", "active"]],
+    ["a session with a queued turn", ["pending"], ["processing"]],
+  ] as const)(
+    "takes back the working status of a refused follow-up on %s",
+    async (_case, busyStatuses, statuses) => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv([], { prompt: {}, busyStatuses: [...busyStatuses] });
+      await env.SLACK_KV.put(
+        "thread:C123:111.222",
+        JSON.stringify({
+          sessionId: "session-1",
+          repoId: "acme/app",
+          repoFullName: "acme/app",
+          model: TEST_MODELS.default,
+          createdAt: Date.now(),
+        })
+      );
+      const ctx = makeCtx();
+
+      await app.fetch(
+        slackEventRequest({
+          type: "app_mention",
+          text: "<@B123> now add coverage",
+          user: "U123",
+          channel: "C123",
+          ts: "333.444",
+          thread_ts: "111.222",
+        }),
+        env,
+        ctx
+      );
+      await flushAllWaitUntil(ctx);
+
+      expect(slackApiBodies(slackFetch, "chat.postMessage")).toContainEqual(
+        expect.objectContaining({
+          text: "Sorry, I couldn't send your follow-up. Please try again.",
+        })
+      );
+      expect(statusFetchBodies(slackFetch).map((body) => body.status)).toEqual(statuses);
+
+      slackFetch.mockRestore();
+    }
+  );
+
   it("preserves an existing session mapping after a transient prompt failure", async () => {
     const order: string[] = [];
     const slackFetch = mockSlackFetch(order);
@@ -3336,7 +3388,7 @@ describe("POST /interactions", () => {
 
     await flushWaitUntil(ctx);
     await flushWaitUntil(ctx, 1);
-    expect(ctx.waitUntil).toHaveBeenCalledTimes(3);
+    expect(ctx.waitUntil).toHaveBeenCalledTimes(2);
 
     expect(statusFetchBodies(slackFetch)).toContainEqual(
       expect.objectContaining({
@@ -3345,7 +3397,7 @@ describe("POST /interactions", () => {
         status: "processing",
       })
     );
-    expect(startingStatusBodies(slackFetch)).toHaveLength(2);
+    expect(startingStatusBodies(slackFetch)).toHaveLength(1);
     expect(order.indexOf("repos")).toBeLessThan(order.indexOf("status"));
     expect(order.indexOf("status")).toBeLessThan(order.indexOf("session"));
 

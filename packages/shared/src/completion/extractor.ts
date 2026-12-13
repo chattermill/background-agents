@@ -230,6 +230,49 @@ export async function extractAgentResponse(
   }
 }
 
+/**
+ * Read only a message's tool calls, in order. A progress view polls this while
+ * the turn runs, so it skips the token, artifact and other events that
+ * `extractAgentResponse` reads. Throws on any failed read.
+ * `channel` is an optional provider-qualified identity (for example, `slack:C123`).
+ */
+export async function fetchToolCallSummaries(
+  deps: ExtractorDeps,
+  sessionId: string,
+  messageId: string,
+  traceId?: string,
+  channel?: string
+): Promise<ToolCallSummary[]> {
+  const events: EventResponse[] = [];
+  let cursor: string | undefined;
+  do {
+    const url = new URL(`https://internal/sessions/${sessionId}/events`);
+    url.searchParams.set("message_id", messageId);
+    url.searchParams.set("type", "tool_call");
+    url.searchParams.set("limit", String(EVENTS_PAGE_LIMIT));
+    if (channel) url.searchParams.set("channel", channel);
+    if (deps.readPurpose) url.searchParams.set("purpose", deps.readPurpose);
+    if (cursor) url.searchParams.set("cursor", cursor);
+
+    const headers = await buildExtractorAuthHeaders(deps, url.toString(), traceId);
+    const response = await deps.fetcher.fetch(url.toString(), { headers });
+    if (!response.ok) {
+      throw new ProtectedReadError(
+        `Control plane tool-call read failed: ${response.status}`,
+        response.status
+      );
+    }
+    const parsed = listEventsResponseSchema.safeParse(await response.json());
+    if (!parsed.success) throw new ProtectedReadError("Invalid events response");
+    events.push(...parsed.data.events);
+    cursor = parsed.data.hasMore ? parsed.data.cursor : undefined;
+  } while (cursor);
+
+  return sortEventsChronologically(events)
+    .filter((event) => event.type === "tool_call")
+    .map((event) => summarizeToolCall(event.data));
+}
+
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------

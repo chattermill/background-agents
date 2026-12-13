@@ -429,7 +429,6 @@ describe("handleTargetSelection", () => {
         ownerUserId: "U123",
         session: expect.objectContaining({ sessionId: "session-1" }),
       },
-      expect.any(Function),
       "trace-1"
     );
   });

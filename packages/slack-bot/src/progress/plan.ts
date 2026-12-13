@@ -55,7 +55,11 @@ function clamp(text: string, maxLength: number): string {
   return flat.length > maxLength ? `${flat.slice(0, maxLength - 1)}…` : flat;
 }
 
+/** Steps whose calls are never described: a command line can carry a token or a password, and the plan stays in the thread. */
+const UNDESCRIBED_STEPS = new Set(["Running commands"]);
+
 function formatDetail(call: ToolCallSummary): string | undefined {
+  if (UNDESCRIBED_STEPS.has(stepTitle(call.tool))) return undefined;
   // The shared extractor only describes some tools; "Used X" repeats the step title.
   if (!call.summary || call.summary === `Used ${call.tool}`) return undefined;
   return clamp(call.summary.replace(/\/workspace\/[^/\s]+\//g, ""), MAX_DETAIL_LENGTH);

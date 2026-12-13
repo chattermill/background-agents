@@ -39,7 +39,8 @@ describe("buildPlanTasks", () => {
         detail: 'Searched for "login"',
       },
       { title: "Editing files", status: "complete", calls: 1, detail: "Edited src/a.ts" },
-      { title: "Running commands", status: "in_progress", calls: 1, detail: "Ran: npm test" },
+      // Command lines can carry secrets, so they are never shown.
+      { title: "Running commands", status: "in_progress", calls: 1 },
     ]);
   });
 

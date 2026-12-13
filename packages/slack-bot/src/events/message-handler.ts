@@ -45,7 +45,11 @@ import {
 } from "../messages/context";
 import { storePendingRequest } from "../pending-requests/pending-request-store";
 import { deliverPrompt } from "../sessions/prompt-delivery";
-import { checkPublicationAccess, enrollActor } from "../sessions/control-plane-client";
+import {
+  checkPublicationAccess,
+  enrollActor,
+  readSessionWork,
+} from "../sessions/control-plane-client";
 import {
   announceLaunchedSession,
   loadAuthoritativeSlackLaunchSettings,
@@ -173,7 +177,6 @@ interface IncomingMessageParams {
   channelDescription?: string;
   env: Env;
   traceId?: string;
-  scheduleBackground: BackgroundTaskScheduler;
   startingStatus: StartingStatus;
 }
 
@@ -266,7 +269,6 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     channelDescription,
     env,
     traceId,
-    scheduleBackground,
     startingStatus,
   } = params;
   const { text: messageText, images, forwarded, inlinePromptOptions, inlineFlagError } = content;
@@ -299,6 +301,14 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
 
   if (admission.kind === "followUp") {
     const { session: existingSession, threadTs } = admission;
+    // A refused follow-up starts no turn. It takes back the status it showed,
+    // unless the session's own turn is still running or queued.
+    const refused = () =>
+      startingStatus.clear(async () => {
+        // A thread this refusal closed takes no further status, so skip the read.
+        if ((await lookupThreadSession(env, channel, threadTs))?.closed) return true;
+        return (await readSessionWork(env, existingSession.sessionId, channel, traceId)) === "busy";
+      });
     let turnPlan: ResolvedTurnPlan | undefined;
     if (hasInlineOverrides) {
       const availability = await getAuthoritativeModelAvailability(env, traceId);
@@ -306,7 +316,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
         await postMessage(env.SLACK_BOT_TOKEN, channel, MODEL_PREFERENCES_UNAVAILABLE_MESSAGE, {
           thread_ts: threadTs,
         });
-        return;
+        return refused();
       }
       const resolvedTurn = resolveInlinePromptOptions(
         inlinePromptOptions,
@@ -322,7 +332,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
         await postMessage(env.SLACK_BOT_TOKEN, channel, resolvedTurn.error, {
           thread_ts: threadTs,
         });
-        return;
+        return refused();
       }
       turnPlan = resolvedTurn.turnPlan;
     }
@@ -359,7 +369,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     ]);
     if (!enrollment.ok) {
       await postMessage(env.SLACK_BOT_TOKEN, channel, enrollment.refusal, { thread_ts: threadTs });
-      return;
+      return refused();
     }
     const { actor } = enrollment;
     const interimContext = interimHistory
@@ -411,17 +421,17 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
       await postMessage(env.SLACK_BOT_TOKEN, channel, THREAD_CLOSED_MESSAGE, {
         thread_ts: threadTs,
       });
-      return;
+      return refused();
     }
     // An image-only follow-up that lost every image sends no prompt; the
     // user was already told inside deliverPrompt.
-    if (promptResult.reason === "no_images_delivered") return;
+    if (promptResult.reason === "no_images_delivered") return refused();
     if (promptResult.reason === "provider_not_connected") {
       // The control plane names the provider and where to connect it.
       await postMessage(env.SLACK_BOT_TOKEN, channel, escapeMrkdwnText(promptResult.message), {
         thread_ts: threadTs,
       });
-      return;
+      return refused();
     }
     if (promptResult.reason === "harness_model_incompatible") {
       await postMessage(
@@ -430,7 +440,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
         formatHarnessModelRefusal(promptResult.message),
         { thread_ts: threadTs }
       );
-      return;
+      return refused();
     }
     if (promptResult.reason === "transient") {
       await postMessage(
@@ -439,13 +449,13 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
         "Sorry, I couldn't send your follow-up. Please try again.",
         { thread_ts: threadTs }
       );
-      return;
+      return refused();
     }
     if (promptResult.reason === "forbidden") {
       await postMessage(env.SLACK_BOT_TOKEN, channel, "you do not have access to this session", {
         thread_ts: threadTs,
       });
-      return;
+      return refused();
     }
     // Actor-concealed 404s must not disable a thread that remains publishable for the channel.
     if (
@@ -460,7 +470,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
       await closeThreadSession(env, channel, threadTs, existingSession.sessionId);
     }
     await postMessage(env.SLACK_BOT_TOKEN, channel, THREAD_CLOSED_MESSAGE, { thread_ts: threadTs });
-    return;
+    return refused();
   }
 
   // From here the request launches a new session. Any exit before the launch
@@ -635,7 +645,6 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     await announceLaunchedSession(
       env,
       { channel, threadTs: threadKey, ackTs, ownerUserId: user, session: sessionResult },
-      scheduleBackground,
       traceId
     );
   }
@@ -752,7 +761,6 @@ export async function handleAppMention(
     ...describeChannel(channelInfo),
     env,
     traceId,
-    scheduleBackground,
     startingStatus,
   });
 }
@@ -801,7 +809,6 @@ export async function handleDirectMessage(
     threadTs: event.thread_ts,
     env,
     traceId,
-    scheduleBackground,
     startingStatus,
   });
 }
@@ -905,7 +912,6 @@ export async function handleUntaggedThreadReply(
     ...describeChannel(channelInfo),
     env,
     traceId,
-    scheduleBackground,
     startingStatus,
   });
   return true;

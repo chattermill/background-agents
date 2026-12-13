@@ -153,6 +153,53 @@ describe("setAgentSessionStatusBestEffort", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["a network failure", () => Promise.reject(new Error("offline")), 2],
+    ["a Slack server error", () => Promise.resolve(new Response("", { status: 503 })), 2],
+    [
+      "a short rate limit",
+      () => Promise.resolve(new Response("", { status: 429, headers: { "retry-after": "2" } })),
+      2,
+    ],
+    [
+      "a long rate limit",
+      () => Promise.resolve(new Response("", { status: 429, headers: { "retry-after": "60" } })),
+      1,
+    ],
+    ["a Slack error envelope", () => Promise.resolve(jsonResponse({ ok: false, error: "x" })), 1],
+  ] as const)("tries %s again only when it is transient", async (_case, respond, attempts) => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(respond);
+      const write = setAgentSessionStatusBestEffort(memoryEnv(), "C123", "111.222", "active", {
+        event: "turn_end",
+      });
+      await vi.runAllTimersAsync();
+      await write;
+      expect(fetchMock).toHaveBeenCalledTimes(attempts);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("succeeds on the retry", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi
+        .spyOn(globalThis, "fetch")
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValueOnce(jsonResponse({ ok: true }));
+      const write = setAgentSessionStatusBestEffort(memoryEnv(), "C123", "111.222", "active", {
+        event: "turn_end",
+      });
+      await vi.runAllTimersAsync();
+      await write;
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("never throws", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
     const env = memoryEnv();

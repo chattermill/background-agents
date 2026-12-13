@@ -18,19 +18,12 @@ const SOLO_THREAD_HINT =
 export interface StartingStatus {
   /** Show `processing`. Slack titles the session with the first line of `title` when this creates it. */
   show(threadTs: string, title?: string): void;
-  /** The request ended without starting a turn: take back the status it showed, if any. */
-  clear(): void;
-}
-
-/** Show `processing` again on a thread whose session already exists. */
-export function scheduleStartingStatus(
-  scheduleBackground: BackgroundTaskScheduler,
-  env: Env,
-  channel: string,
-  threadTs: string,
-  traceId?: string
-): void {
-  createStartingStatus(scheduleBackground, env, channel, traceId).show(threadTs);
+  /**
+   * The request ended without starting a turn: take back the status it showed,
+   * if any. `keep` is asked first, for a request on a session whose own turn
+   * may still be running and must keep the status.
+   */
+  clear(keep?: () => Promise<boolean>): void;
 }
 
 export function createStartingStatus(
@@ -58,16 +51,17 @@ export function createStartingStatus(
         })
       );
     },
-    clear() {
+    clear(keep) {
       const threadTs = shownThreadTs;
       if (!threadTs) return;
       shownThreadTs = undefined;
-      write(threadTs, () =>
-        setAgentSessionStatusBestEffort(env, channel, threadTs, "active", {
+      write(threadTs, async () => {
+        if (keep && (await keep())) return;
+        await setAgentSessionStatusBestEffort(env, channel, threadTs, "active", {
           event: "no_turn",
           traceId,
-        })
-      );
+        });
+      });
     },
   };
 }

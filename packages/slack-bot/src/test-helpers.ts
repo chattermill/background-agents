@@ -133,6 +133,8 @@ export function makeSessionEnv(
     modelPreferencesStatus?: number;
     slackDefaults?: Record<string, unknown>;
     enabledModels?: string[];
+    /** Message statuses the session has rows in; none means it is idle. */
+    busyStatuses?: Array<"pending" | "processing">;
   } = {}
 ): ReturnType<typeof makeEnv> {
   const env = makeEnv();
@@ -151,6 +153,11 @@ export function makeSessionEnv(
         responses.teamId ? { teamId: responses.teamId, kind: "primary" } : { teamId: null }
       );
     if (url.includes("/environments")) return Response.json({ environments: [], total: 0 });
+    if (new URL(url).pathname.endsWith("/messages")) {
+      const status = new URL(url).searchParams.get("status");
+      const busy = responses.busyStatuses?.some((busyStatus) => busyStatus === status);
+      return Response.json({ messages: busy ? [{}] : [], hasMore: false });
+    }
     if (new URL(url).pathname.endsWith("/artifacts")) {
       return Response.json({ artifacts: [] }, { status: responses.publicationStatus ?? 200 });
     }
