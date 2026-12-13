@@ -507,6 +507,11 @@ describe("session work", () => {
     });
     await expect(readSessionWork(makeEnv(fetch), "s1", "C123")).resolves.toBe("busy");
     expect(statuses).toEqual(["pending", "processing"]);
+    const [input] = fetch.mock.calls[0] as [RequestInfo | URL];
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    expect(url.searchParams.get("source")).toBe("slack");
+    expect(url.searchParams.get("purpose")).toBe("slack-post");
+    expect(url.searchParams.get("channel")).toBe("slack:C123");
   });
 
   it("stops after the pending read when a prompt is queued", async () => {

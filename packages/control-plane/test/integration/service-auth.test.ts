@@ -426,9 +426,22 @@ describe("sig1 service-credential authentication", () => {
     const slackWorkRead = await signedFetch({
       service: "slack-bot",
       method: "GET",
-      url: `https://test.local/sessions/${sessionId}/messages?status=pending&limit=1`,
+      url: `https://test.local/sessions/${sessionId}/messages?status=pending&limit=1&channel=slack:C1&purpose=slack-post`,
     });
     expect(slackWorkRead.status).not.toBe(403);
+    // Without the publication scope the read would skip the channel binding.
+    const unscopedSlackRead = await signedFetch({
+      service: "slack-bot",
+      method: "GET",
+      url: `https://test.local/sessions/${sessionId}/messages?status=pending&limit=1`,
+    });
+    expect(unscopedSlackRead.status).toBe(403);
+    const otherProviderRead = await signedFetch({
+      service: "slack-bot",
+      method: "GET",
+      url: `https://test.local/sessions/${sessionId}/messages?status=pending&limit=1&channel=linear:C1&purpose=slack-post`,
+    });
+    expect(otherProviderRead.status).toBe(403);
     const linearWorkRead = await signedFetch({
       service: "linear-bot",
       method: "GET",

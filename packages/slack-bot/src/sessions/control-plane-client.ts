@@ -407,6 +407,8 @@ export async function readSessionWork(
   const countOf = async (status: "pending" | "processing") => {
     const url = new URL(`https://internal/sessions/${encodeURIComponent(sessionId)}/messages`);
     url.searchParams.set("status", status);
+    // Only Slack prompts: a web prompt's completion never clears Slack's status.
+    url.searchParams.set("source", "slack");
     url.searchParams.set("limit", "1");
     url.searchParams.set("channel", `slack:${channel}`);
     url.searchParams.set("purpose", "slack-post");
