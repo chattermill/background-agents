@@ -106,6 +106,8 @@ async function showEnding(
   outcome: EndedOutcome,
   toolCalls: ToolCallSummary[]
 ): Promise<void> {
+  // Both final-edit paths come here: nothing is published in a closed thread.
+  if (await isThreadSessionClosed(env, turn.channel, turn.threadTs, turn.sessionId)) return;
   const rendered = renderProgress(toolCalls, outcome);
   const edit = () =>
     updateMessage(env.SLACK_BOT_TOKEN, turn.channel, ts, rendered.text, {
@@ -206,8 +208,6 @@ export async function settleTurnProgress(
     if (!recorded) await writeKey(env, turn, "ended", { outcome });
     const posted = await readPosted(env, turn);
     if (!posted) return;
-    // Publication rules hold for the final edit too: nothing in a closed thread.
-    if (await isThreadSessionClosed(env, turn.channel, turn.threadTs, turn.sessionId)) return;
     const read = () =>
       fetchToolCalls(env, turn.sessionId, turn.messageId, turn.channel, turn.traceId);
     // The final edit replaces the message's last state, so a failed read gets

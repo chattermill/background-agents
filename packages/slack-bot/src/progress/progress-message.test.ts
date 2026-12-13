@@ -263,4 +263,19 @@ describe("settleTurnProgress", () => {
     expect(fetchToolCalls).toHaveBeenCalledTimes(2);
     expect(updateMessage).not.toHaveBeenCalled();
   });
+
+  it("sends no final edit from an update when the thread closed while it edited", async () => {
+    const env = memoryEnv();
+    toolCalls("read");
+    await updateTurnProgress(env, turn);
+    // The thread closes and the turn ends while the working edit is in flight.
+    vi.mocked(updateMessage).mockImplementationOnce(async () => {
+      await closeThreadSession(env, "C123", "111.222", "session-1");
+      await settleTurnProgress(env, turn, "done");
+      return { ok: true };
+    });
+
+    await updateTurnProgress(env, turn);
+    expect(updateMessage).toHaveBeenCalledOnce();
+  });
 });

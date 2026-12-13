@@ -73,6 +73,22 @@ describe("setAgentSessionStatus", () => {
     });
   });
 
+  it("treats a body that times out as a failure in transit, and bad JSON as invalid", async () => {
+    const stalled = new Response("{}", { status: 200 });
+    vi.spyOn(stalled, "json").mockRejectedValue(new DOMException("timed out", "TimeoutError"));
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(stalled);
+    await expect(setAgentSessionStatus("xoxb-test", "C123", "1.0", "active")).resolves.toEqual({
+      ok: false,
+      error: "network_error",
+    });
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("not json", { status: 200 }));
+    await expect(setAgentSessionStatus("xoxb-test", "C123", "1.0", "active")).resolves.toEqual({
+      ok: false,
+      error: "invalid_response",
+    });
+  });
+
   it("returns Slack's warning on success", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       jsonResponse({ ok: true, warning: "missing_agent_session_stopped_event_subscription" })

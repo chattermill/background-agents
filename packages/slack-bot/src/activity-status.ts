@@ -85,8 +85,17 @@ export async function setAgentSessionStatus(
   }
   if (!response.ok) return { ok: false, error: `http_${response.status}` };
 
+  let body: unknown;
   try {
-    const parsed = slackSetStatusResponseSchema.safeParse(await response.json());
+    body = await response.json();
+  } catch (error) {
+    // The deadline also covers the body: a stalled body is a failure in transit.
+    const timedOut =
+      error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+    return { ok: false, error: timedOut ? "network_error" : "invalid_response" };
+  }
+  try {
+    const parsed = slackSetStatusResponseSchema.safeParse(body);
     if (!parsed.success) return { ok: false, error: "invalid_response" };
     const envelope = parsed.data;
     if (!envelope.ok) {

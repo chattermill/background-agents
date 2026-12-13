@@ -25,7 +25,7 @@ const ERROR_NOTICE = "I couldn't stop the session. Try again, or stop it from th
 const NOT_STARTED_NOTICE =
   "The session hasn't started yet, so there was nothing to stop. If it starts, you can stop it then.";
 const QUEUED_NOTICE =
-  "Anything that was running has stopped, but a request is still queued and will run next. Stop it again once it starts.";
+  "Anything that was running has stopped, but another request is queued or already running. Use Stop again if you want to stop that one too.";
 
 export async function handleAgentSessionStopped(
   event: { channel: string; thread_ts: string; user: string },
