@@ -21,7 +21,8 @@ const log = createLogger("agent-session-status");
 export type AgentSessionStatus = "processing" | "active" | "suspended" | "closed";
 
 /** Why the status is being set; names the log event. */
-export type AgentSessionStatusEvent = "start" | "refresh" | "turn_end" | "stopped" | "closed";
+export type AgentSessionStatusEvent =
+  "start" | "no_turn" | "refresh" | "turn_end" | "stopped" | "closed";
 
 const slackSetStatusResponseSchema = z
   .object({

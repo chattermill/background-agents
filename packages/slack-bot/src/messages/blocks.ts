@@ -10,22 +10,66 @@ const WORKING_MESSAGE_TEXT = "Starting work...";
 const SOLO_THREAD_HINT =
   "You can reply without mentioning me while you are the only person in this thread.";
 
+/**
+ * The `processing` status one request shows while it starts a turn. A request
+ * can end before any turn runs (a refusal, a clarification, a failed launch),
+ * and nothing else would then clear the status, so the request clears it.
+ */
+export interface StartingStatus {
+  /** Show `processing`. Slack titles the session with the first line of `title` when this creates it. */
+  show(threadTs: string, title?: string): void;
+  /** The request ended without starting a turn: take back the status it showed, if any. */
+  clear(): void;
+}
+
+/** Show `processing` again on a thread whose session already exists. */
 export function scheduleStartingStatus(
   scheduleBackground: BackgroundTaskScheduler,
   env: Env,
   channel: string,
   threadTs: string,
-  traceId?: string,
-  /** The request's text; Slack titles the session with its first line when this creates it. */
-  title?: string
+  traceId?: string
 ): void {
-  scheduleBackground(
-    setAgentSessionStatusBestEffort(env, channel, threadTs, "processing", {
-      event: "start",
-      traceId,
-      title,
-    })
-  );
+  createStartingStatus(scheduleBackground, env, channel, traceId).show(threadTs);
+}
+
+export function createStartingStatus(
+  scheduleBackground: BackgroundTaskScheduler,
+  env: Env,
+  channel: string,
+  traceId?: string
+): StartingStatus {
+  // Each write waits for the one before it, so a clear never lands before the show it undoes.
+  let last: Promise<void> | undefined;
+  let shownThreadTs: string | undefined;
+  const write = (threadTs: string, run: () => Promise<void>) => {
+    const next = (last ?? Promise.resolve()).then(run);
+    last = next;
+    scheduleBackground(next);
+    return threadTs;
+  };
+  return {
+    show(threadTs, title) {
+      shownThreadTs = write(threadTs, () =>
+        setAgentSessionStatusBestEffort(env, channel, threadTs, "processing", {
+          event: "start",
+          traceId,
+          title,
+        })
+      );
+    },
+    clear() {
+      const threadTs = shownThreadTs;
+      if (!threadTs) return;
+      shownThreadTs = undefined;
+      write(threadTs, () =>
+        setAgentSessionStatusBestEffort(env, channel, threadTs, "active", {
+          event: "no_turn",
+          traceId,
+        })
+      );
+    },
+  };
 }
 
 /**

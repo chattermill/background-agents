@@ -63,11 +63,29 @@ describe("handleAgentSessionStopped", () => {
     expect(postEphemeral).not.toHaveBeenCalled();
   });
 
-  it("clears the indicator of a thread with no session of ours", async () => {
-    vi.mocked(lookupThreadSession).mockResolvedValue(null);
+  it("clears the indicator of a thread whose session is closed", async () => {
+    vi.mocked(lookupThreadSession).mockResolvedValue({
+      sessionId: "session-1",
+      closed: true,
+    } as Awaited<ReturnType<typeof lookupThreadSession>>);
     await handleAgentSessionStopped(event, env, "trace-1");
     expect(stopSession).not.toHaveBeenCalled();
     expect(setAgentSessionStatusBestEffort).toHaveBeenCalledOnce();
+    expect(postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it("keeps a session that is still starting processing and asks the person to retry", async () => {
+    vi.mocked(lookupThreadSession).mockResolvedValue(null);
+    await handleAgentSessionStopped(event, env, "trace-1");
+    expect(stopSession).not.toHaveBeenCalled();
+    expect(setAgentSessionStatusBestEffort).not.toHaveBeenCalled();
+    expect(postEphemeral).toHaveBeenCalledWith(
+      "xoxb-test",
+      "C123",
+      "U123",
+      expect.stringContaining("still starting"),
+      { thread_ts: "111.222" }
+    );
   });
 
   it.each([

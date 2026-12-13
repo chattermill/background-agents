@@ -133,4 +133,21 @@ describe("settleTurnProgress", () => {
     expect(plan.title).toBe("Stopped");
     expect(plan.tasks.at(-1)).toMatchObject({ title: "Running commands", status: "error" });
   });
+
+  it("tries the final edit again when Slack refused it, without reopening the message", async () => {
+    const env = memoryEnv();
+    toolCalls("read");
+    await updateTurnProgress(env, turn);
+    vi.mocked(updateMessage).mockResolvedValueOnce({ ok: false, error: "ratelimited" });
+
+    await settleTurnProgress(env, turn, "done");
+    // A late working edit stays out even though the final edit failed.
+    await updateTurnProgress(env, turn);
+    expect(updateMessage).toHaveBeenCalledOnce();
+
+    await settleTurnProgress(env, turn, "done");
+    await settleTurnProgress(env, turn, "done");
+    expect(updateMessage).toHaveBeenCalledTimes(2);
+    expect(planOf(updateMessage, 1).title).toBe("Finished");
+  });
 });

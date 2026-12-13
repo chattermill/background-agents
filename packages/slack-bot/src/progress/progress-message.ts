@@ -28,7 +28,10 @@ const PROGRESS_TTL_MS = 2 * 24 * 60 * 60 * 1000;
 
 const progressEntrySchema = z.object({
   ts: z.string().min(1),
+  /** The turn has ended: working edits stop. */
   settled: z.literal(true).optional(),
+  /** Slack shows how the turn ended. Until then a later settle tries again. */
+  finalShown: z.literal(true).optional(),
 });
 type ProgressEntry = z.infer<typeof progressEntrySchema>;
 
@@ -128,9 +131,9 @@ export async function settleTurnProgress(
   };
   try {
     const entry = await loadEntry(env, turn);
-    if (!entry || entry.settled) return;
+    if (!entry || entry.finalShown) return;
     // Mark first, so an update already reading tool calls does not reopen the message.
-    await saveEntry(env, turn, { ...entry, settled: true });
+    if (!entry.settled) await saveEntry(env, turn, { ...entry, settled: true });
     const calls =
       toolCalls ??
       (await extractAgentResponse(env, turn.sessionId, turn.messageId, turn.channel, turn.traceId))
@@ -139,7 +142,11 @@ export async function settleTurnProgress(
     const result = await updateMessage(env.SLACK_BOT_TOKEN, turn.channel, entry.ts, rendered.text, {
       blocks: rendered.blocks,
     });
-    if (!result.ok) log.warn("slack.progress.settle", { ...base, slack_error: result.error });
+    if (!result.ok) {
+      log.warn("slack.progress.settle", { ...base, slack_error: result.error });
+      return;
+    }
+    await saveEntry(env, turn, { ts: entry.ts, settled: true, finalShown: true });
   } catch (error) {
     log.warn("slack.progress.settle", {
       ...base,

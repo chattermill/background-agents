@@ -22,6 +22,8 @@ export const AGENT_SESSION_STOPPED_EVENT = "agent_session_stopped";
 
 const FORBIDDEN_NOTICE = "You don't have permission to stop this session.";
 const ERROR_NOTICE = "I couldn't stop the session. Try again, or stop it from the web app.";
+const STARTING_NOTICE =
+  "The session is still starting, so there is nothing to stop yet. Try again in a moment.";
 
 export async function handleAgentSessionStopped(
   event: { channel: string; thread_ts: string; user: string },
@@ -30,6 +32,14 @@ export async function handleAgentSessionStopped(
 ): Promise<void> {
   const { channel, thread_ts: threadTs, user } = event;
   const base = { trace_id: traceId, channel, thread_ts: threadTs, slack_user_id: user };
+  const notify = async (notice: string) => {
+    const posted = await postEphemeral(env.SLACK_BOT_TOKEN, channel, user, notice, {
+      thread_ts: threadTs,
+    }).catch(() => null);
+    if (!posted?.ok) {
+      log.warn("slack.agent_session_stopped.notice", { ...base, slack_error: posted?.error });
+    }
+  };
   const setActive = (sessionId?: string) =>
     setAgentSessionStatusBestEffort(env, channel, threadTs, "active", {
       event: "stopped",
@@ -38,10 +48,18 @@ export async function handleAgentSessionStopped(
     });
 
   const mapping = await lookupThreadSession(env, channel, threadTs);
-  if (!mapping || mapping.closed) {
-    // Nothing of ours runs here; still clear the indicator the user asked to stop.
-    log.info("slack.agent_session_stopped", { ...base, outcome: "no_session" });
+  if (mapping?.closed) {
+    // The thread's session is finished; only the indicator is left to clear.
+    log.info("slack.agent_session_stopped", { ...base, outcome: "closed" });
     await setActive();
+    return;
+  }
+  if (!mapping) {
+    // The bot shows `processing` before the session exists, and a launch in
+    // progress can't be stopped yet. Clearing the indicator here would hide a
+    // session that is about to run, so it stays and the user is told to retry.
+    log.info("slack.agent_session_stopped", { ...base, outcome: "starting" });
+    await notify(STARTING_NOTICE);
     return;
   }
 
@@ -65,11 +83,5 @@ export async function handleAgentSessionStopped(
     return;
   }
   // The session keeps running, so it stays `processing`.
-  const notice = result === "forbidden" ? FORBIDDEN_NOTICE : ERROR_NOTICE;
-  const posted = await postEphemeral(env.SLACK_BOT_TOKEN, channel, user, notice, {
-    thread_ts: threadTs,
-  }).catch(() => null);
-  if (!posted?.ok) {
-    log.warn("slack.agent_session_stopped.notice", { ...base, slack_error: posted?.error });
-  }
+  await notify(result === "forbidden" ? FORBIDDEN_NOTICE : ERROR_NOTICE);
 }

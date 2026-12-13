@@ -442,6 +442,11 @@ describe("POST /events", () => {
     if (!pickerBlock) throw new Error("expected request-bound picker block");
     const pickerBlockId = String(pickerBlock.block_id);
     const requestId = pickerBlockId.slice("target_picker:".length);
+    // The question waits on the user, so the thread no longer shows work.
+    expect(statusFetchBodies(slackFetch).map((body) => body.status)).toEqual([
+      "processing",
+      "active",
+    ]);
 
     expect(mockGetUserInfo).toHaveBeenCalledOnce();
     await expect(
@@ -1550,10 +1555,41 @@ describe("POST /events", () => {
         expect(slackApiBodies(slackFetch, "chat.postMessage")).toEqual([
           expect.objectContaining({ thread_ts: "111.222", text: expect.stringContaining(reply) }),
         ]);
+        // No turn starts, so the request takes back the working status it showed.
+        expect(statusFetchBodies(slackFetch).map((body) => body.status)).toEqual([
+          "processing",
+          "active",
+        ]);
 
         slackFetch.mockRestore();
       }
     );
+
+    it("titles the session with the request's first line", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv([], { teamId: "team-a" });
+      refuseEnrollment(env, unavailable);
+      const ctx = makeCtx();
+
+      await app.fetch(
+        slackEventRequest({
+          type: "app_mention",
+          text: "<@B123> fix the auth tests\nKeep the API stable",
+          user: "U123",
+          channel: "C123",
+          ts: "111.222",
+        }),
+        env,
+        ctx
+      );
+      await flushWaitUntil(ctx);
+
+      expect(startingStatusBodies(slackFetch)[0]).toEqual(
+        expect.objectContaining({ status: "processing", title: "fix the auth tests" })
+      );
+
+      slackFetch.mockRestore();
+    });
 
     it.each([
       ["the control plane needs an email", emailRequired, "read Slack profile emails"],

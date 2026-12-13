@@ -75,8 +75,9 @@ describe("consumeSlackCompletions", () => {
     expect(input.message.retry).toHaveBeenCalledOnce();
     expect(input.message.retry).toHaveBeenCalledWith();
     expect(input.message.ack).not.toHaveBeenCalled();
-    // The turn is not over in Slack until the retry delivers it.
-    expect(endSlackTurn).not.toHaveBeenCalled();
+    // The agent's turn is over; only its reply waits for the retry, which may
+    // never come back to this consumer.
+    expect(endSlackTurn).toHaveBeenCalledWith(job(), expect.any(Object));
   });
 
   it("acknowledges invalid jobs without processing them", async () => {

@@ -387,6 +387,21 @@ describe("POST /callbacks/activity", () => {
     });
   });
 
+  it("leaves an automation thread's status alone", async () => {
+    const fetchMock = okFetchMock();
+    const base = activityData();
+    const payload = await signPayload({
+      ...base,
+      context: { ...base.context, automationId: "auto-1" },
+    });
+
+    const { response, ctx } = await postCallback("/callbacks/activity", payload);
+    expect(response.status).toBe(200);
+
+    await flushWaitUntil(ctx);
+    expect(slackCall(fetchMock, "agents.sessions.setStatus")).toBeUndefined();
+  });
+
   it("waits for the Slack status write before acknowledging activity", async () => {
     const started = createDeferred<void>();
     const pending = createDeferred<Response>();

@@ -404,13 +404,17 @@ callbacksRouter.post("/activity", async (c) => {
   }
 
   // Completion waits for this acknowledgement before delivering the final reply.
-  await setAgentSessionStatusBestEffort(
-    c.env,
-    valid.context.channel,
-    valid.context.threadTs,
-    "processing",
-    { event: "refresh", traceId, sessionId: valid.sessionId }
-  );
+  // Automation threads carry no status: a write would create a Slack session
+  // that no completion ever moves out of `processing`.
+  if (!valid.context.automationId) {
+    await setAgentSessionStatusBestEffort(
+      c.env,
+      valid.context.channel,
+      valid.context.threadTs,
+      "processing",
+      { event: "refresh", traceId, sessionId: valid.sessionId }
+    );
+  }
 
   log.info("http.request", {
     trace_id: traceId,

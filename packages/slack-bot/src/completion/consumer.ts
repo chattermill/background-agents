@@ -25,6 +25,10 @@ export async function consumeSlackCompletions(
       const result = await processSlackCompletion(parsed.data, env);
       if (result?.kind === "retry") {
         message.retry();
+        // The agent's turn is over even though its reply is not posted yet, and
+        // the last retry may never come back here, so end the turn now. Ending
+        // it again on a later attempt changes nothing.
+        await endSlackTurn(parsed.data, env);
         continue;
       }
     } catch (error) {
