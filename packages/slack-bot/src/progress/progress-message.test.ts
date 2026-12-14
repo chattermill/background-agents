@@ -5,7 +5,12 @@ import { ProtectedReadError } from "@open-inspect/shared/completion/extractor";
 import { fetchToolCalls } from "../completion/extractor";
 import { closeThreadSession } from "../sessions/thread-session-store";
 import type { Env } from "../types";
-import { settleTurnProgress, updateTurnProgress } from "./progress-message";
+import {
+  claimTurnProgress,
+  settleTurnProgress,
+  startTurnProgress,
+  updateTurnProgress,
+} from "./progress-message";
 
 vi.mock("@open-inspect/shared/slack", async (importOriginal) => ({
   ...(await importOriginal<typeof SlackModule>()),
@@ -277,5 +282,116 @@ describe("settleTurnProgress", () => {
 
     await updateTurnProgress(env, turn);
     expect(updateMessage).toHaveBeenCalledOnce();
+  });
+});
+
+describe("startTurnProgress", () => {
+  const card = { sessionUrl: "https://app.test/session/session-1", notices: [] };
+  const hasLink = (mock: typeof postMessage | typeof updateMessage, call = 0) =>
+    (
+      (vi.mocked(mock).mock.calls[call]?.at(-1) as { blocks: Array<{ type: string }> }).blocks ?? []
+    ).some((block) => block.type === "actions");
+  const steps = (mock: typeof postMessage | typeof updateMessage, call = 0) =>
+    planOf(mock, call).tasks.map((task) => [task.title, task.status]);
+
+  it("posts the first turn's plan with its card, and later edits keep the card", async () => {
+    const env = memoryEnv();
+    await claimTurnProgress(env, turn);
+    toolCalls();
+    await startTurnProgress(env, turn, card);
+    expect(postMessage).toHaveBeenCalledWith(
+      "xoxb-test",
+      "C123",
+      "Working on it: Starting work",
+      expect.objectContaining({ thread_ts: "111.222" })
+    );
+    expect(hasLink(postMessage)).toBe(true);
+
+    toolCalls("read");
+    await updateTurnProgress(env, turn);
+    expect(postMessage).toHaveBeenCalledOnce();
+    expect(steps(updateMessage)).toEqual([
+      ["Starting work", "complete"],
+      ["Exploring the code", "in_progress"],
+    ]);
+    expect(hasLink(updateMessage)).toBe(true);
+
+    await settleTurnProgress(env, turn, "done");
+    expect(planOf(updateMessage, 1).title).toBe("Finished");
+    expect(hasLink(updateMessage, 1)).toBe(true);
+  });
+
+  it("leaves the first turn's post to the launch, which shows the steps so far", async () => {
+    const env = memoryEnv();
+    await claimTurnProgress(env, turn);
+    toolCalls("read");
+    await updateTurnProgress(env, turn);
+    expect(postMessage).not.toHaveBeenCalled();
+
+    await startTurnProgress(env, turn, card);
+    expect(postMessage).toHaveBeenCalledOnce();
+    expect(steps(postMessage)).toEqual([
+      ["Starting work", "complete"],
+      ["Exploring the code", "in_progress"],
+    ]);
+  });
+
+  it("posts the ending of a turn that settled before the launch posted", async () => {
+    const env = memoryEnv();
+    await claimTurnProgress(env, turn);
+    toolCalls("read");
+    await settleTurnProgress(env, turn, "done");
+    expect(postMessage).not.toHaveBeenCalled();
+
+    await startTurnProgress(env, turn, card);
+    expect(postMessage).toHaveBeenCalledOnce();
+    expect(updateMessage).not.toHaveBeenCalled();
+    expect(planOf(postMessage).title).toBe("Finished");
+    expect(steps(postMessage)).toEqual([
+      ["Starting work", "complete"],
+      ["Exploring the code", "complete"],
+    ]);
+    expect(hasLink(postMessage)).toBe(true);
+
+    // The ending is shown: a repeated settle edits nothing.
+    await settleTurnProgress(env, turn, "done");
+    expect(updateMessage).not.toHaveBeenCalled();
+  });
+
+  it("catches up on a tool call that arrived while the launch posted", async () => {
+    const env = memoryEnv();
+    await claimTurnProgress(env, turn);
+    vi.mocked(fetchToolCalls).mockResolvedValueOnce([]);
+    toolCalls("bash");
+    await startTurnProgress(env, turn, card);
+    expect(steps(postMessage)).toEqual([["Starting work", "in_progress"]]);
+    expect(steps(updateMessage)).toEqual([
+      ["Starting work", "complete"],
+      ["Running commands", "in_progress"],
+    ]);
+    expect(hasLink(updateMessage)).toBe(true);
+  });
+
+  it("posts nothing when an update already posted once the claim lapsed", async () => {
+    const env = memoryEnv();
+    toolCalls("read");
+    await updateTurnProgress(env, turn);
+    await startTurnProgress(env, turn, card);
+    expect(postMessage).toHaveBeenCalledOnce();
+    expect(hasLink(postMessage)).toBe(false);
+  });
+
+  it("posts nothing when publication is denied", async () => {
+    const env = memoryEnv();
+    vi.mocked(fetchToolCalls).mockRejectedValue(new ProtectedReadError("denied", 404));
+    await startTurnProgress(env, turn, card);
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it("posts nothing in a thread closed to the session", async () => {
+    const env = memoryEnv();
+    await closeThreadSession(env, "C123", "111.222", "session-1");
+    await startTurnProgress(env, turn, card);
+    expect(postMessage).not.toHaveBeenCalled();
   });
 });

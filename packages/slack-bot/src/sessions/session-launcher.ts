@@ -1,4 +1,4 @@
-import { escapeMrkdwnText, postMessage, updateMessage } from "@open-inspect/shared/slack";
+import { escapeMrkdwnText, postMessage } from "@open-inspect/shared/slack";
 import type { CallbackContext } from "@open-inspect/shared/types/session-api";
 import type { ValidModel } from "@open-inspect/shared/models";
 import type { ProviderConnection } from "@open-inspect/shared/model-providers";
@@ -21,7 +21,7 @@ import {
 } from "../attachments";
 import { getUserRepoBranchPreference } from "../branch-preferences";
 import {
-  buildWorkingMessage,
+  buildSessionCard,
   formatDisabledModelLaunchRefusal,
   formatHarnessLaunchRefusal,
   formatSessionDefaultsNotice,
@@ -31,6 +31,7 @@ import {
 import { formatChannelContext, formatThreadContext } from "../messages/context";
 import { branchPreferenceRepo, targetLabel, type SlackSessionTarget } from "../targets";
 import { createLogger } from "../logger";
+import { claimTurnProgress, startTurnProgress } from "../progress/progress-message";
 import { armSoloThread } from "../solo-threads";
 import type { Env } from "../types";
 import type { SlackActorIdentity } from "../user-identity";
@@ -108,6 +109,8 @@ export interface StartSessionOptions {
    * follow-ups can scope interim thread context to newer messages.
    */
   messageTs?: string;
+  /** The message acknowledged with a reaction, which the turn's reply takes back. */
+  reactionMessageTs?: string;
   previousMessages?: string[];
   channelName?: string;
   channelDescription?: string;
@@ -122,9 +125,11 @@ export interface StartSessionOptions {
   traceId?: string;
 }
 
-/** What the session was actually created with, for the acknowledgement. */
+/** What the session was actually created with, for its card. */
 export interface StartSessionResult {
   sessionId: string;
+  /** The first prompt's message, which keys the first turn's progress message. */
+  messageId: string;
   sessionDefaults: ModelSelection;
   /** True when those are not the user's App Home preferences. */
   differsFromUserDefaults: boolean;
@@ -142,6 +147,7 @@ export async function startSessionAndSendPrompt(
     messageText,
     actor,
     messageTs,
+    reactionMessageTs,
     previousMessages,
     channelName,
     channelDescription,
@@ -334,6 +340,7 @@ export async function startSessionAndSendPrompt(
     repoFullName: targetLabel(target),
     model,
     reasoningEffort,
+    ...(reactionMessageTs ? { reactionMessageTs } : {}),
   };
   const channelContext = channelName ? formatChannelContext(channelName, channelDescription) : "";
   const threadContext = previousMessages ? formatThreadContext(previousMessages) : "";
@@ -370,42 +377,56 @@ export async function startSessionAndSendPrompt(
     }
     return null;
   }
+  // First, before anything slow: the first tool call can arrive any time now.
+  await claimTurnProgress(env, {
+    sessionId: session.sessionId,
+    messageId: delivery.data.messageId,
+    channel,
+    threadTs,
+    traceId,
+  });
   await storeThreadSession(
     env,
     channel,
     threadTs,
     buildThreadSession(session.sessionId, target, model, reasoningEffort, messageTs, teamId)
   );
-  return { sessionId: session.sessionId, sessionDefaults, differsFromUserDefaults };
+  return {
+    sessionId: session.sessionId,
+    messageId: delivery.data.messageId,
+    sessionDefaults,
+    differsFromUserDefaults,
+  };
 }
 
 /**
- * Turn a launch's acknowledgement into its launched form. The thread is armed
- * as a solo thread for the person who launched the session first, so the
- * update carries the solo hint exactly when the thread was armed.
+ * Post the launched session's first progress message, with the session's card
+ * under the plan. The thread is armed as a solo thread for the person who
+ * launched the session first, so the card carries the solo hint exactly when
+ * the thread was armed.
  */
 export async function announceLaunchedSession(
   env: Env,
   launch: {
     channel: string;
     threadTs: string;
-    ackTs: string;
     ownerUserId: string;
     session: StartSessionResult;
   },
   traceId?: string
 ): Promise<void> {
-  const { channel, threadTs, ackTs, ownerUserId, session } = launch;
+  const { channel, threadTs, ownerUserId, session } = launch;
   const soloThreadHint = await armSoloThread(env, { channel, threadTs, ownerUserId }, traceId);
-  const launched = buildWorkingMessage({
-    sessionId: session.sessionId,
-    webAppUrl: env.WEB_APP_URL,
-    sessionDefaultsNotice: formatSessionDefaultsNotice(session),
-    soloThreadHint,
-  });
   // No status write here: posting does not clear an agent session's status, and
   // a fast turn may already have ended, so `processing` again would outlive it.
-  await updateMessage(env.SLACK_BOT_TOKEN, channel, ackTs, launched.text, {
-    blocks: launched.blocks,
-  });
+  await startTurnProgress(
+    env,
+    { sessionId: session.sessionId, messageId: session.messageId, channel, threadTs, traceId },
+    buildSessionCard({
+      sessionId: session.sessionId,
+      webAppUrl: env.WEB_APP_URL,
+      sessionDefaultsNotice: formatSessionDefaultsNotice(session),
+      soloThreadHint,
+    })
+  );
 }

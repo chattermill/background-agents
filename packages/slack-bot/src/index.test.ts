@@ -307,14 +307,27 @@ describe("POST /events", () => {
       { expirationTtl: 7 * 24 * 60 * 60 }
     );
 
-    const updateBodies = slackApiBodies(slackFetch, "chat.update");
-    expect(updateBodies).toEqual(
+    // The request is acknowledged with a reaction, and the first turn's plan
+    // carries the session's link.
+    expect(slackApiBodies(slackFetch, "reactions.add")).toEqual([
+      expect.objectContaining({ channel: "C123", timestamp: "111.222", name: "eyes" }),
+    ]);
+    expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([
+      expect.objectContaining({
+        callbackContext: expect.objectContaining({ reactionMessageTs: "111.222" }),
+      }),
+    ]);
+    expect(postBodies).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           channel: "C123",
-          ts: "222.333",
-          text: "Starting work...",
+          thread_ts: "111.222",
+          text: "Working on it: Starting work",
           blocks: expect.arrayContaining([
+            expect.objectContaining({
+              type: "plan",
+              tasks: [expect.objectContaining({ title: "Starting work", status: "in_progress" })],
+            }),
             expect.objectContaining({
               type: "actions",
               elements: expect.arrayContaining([
@@ -1920,7 +1933,7 @@ describe("POST /events", () => {
     }
 
     function sessionDefaultsNotices(slackFetch: ReturnType<typeof mockSlackFetch>) {
-      return slackApiBodies(slackFetch, "chat.update").flatMap((body) =>
+      return slackApiBodies(slackFetch, "chat.postMessage").flatMap((body) =>
         ((body.blocks ?? []) as Array<{ type: string; elements?: Array<{ text: string }> }>)
           .filter((block) => block.type === "context")
           .map((block) => block.elements?.[0]?.text)
@@ -1987,7 +2000,6 @@ describe("POST /events", () => {
 
       expect(sessionFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([]);
       expect(postedTexts(slackFetch)).toEqual([
-        "Starting work...",
         'Model "openai/gpt-5.4" cannot run on the Claude Agent harness. Start your request with `!model` and a model Claude Agent can run, or change your model or agent harness in the Slack app\'s Home tab.',
       ]);
     });
@@ -2124,7 +2136,6 @@ describe("POST /events", () => {
             await flushWaitUntil(ctx, index);
 
           expectedTexts.push(
-            "Starting work...",
             'Your requested model "GPT 5.4" is no longer enabled. Start a new request with `!model` and an enabled model.'
           );
           expect(postedTexts(slackFetch)).toEqual(expectedTexts);
@@ -3409,10 +3420,11 @@ describe("POST /interactions", () => {
       // The clarification message collapses to text with no blocks, which is
       // what makes Slack drop its picker.
       { channel: "C123", ts: "111.222", text: "Using *acme/app*" },
+    ]);
+    expect(postBodies).toEqual([
       expect.objectContaining({
         channel: "C123",
-        ts: "222.333",
-        text: "Starting work...",
+        text: "Working on it: Starting work",
         blocks: expect.arrayContaining([
           expect.objectContaining({
             type: "actions",
