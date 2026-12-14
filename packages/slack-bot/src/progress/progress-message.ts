@@ -146,6 +146,8 @@ async function showEnding(
   const retryDelayMs = slackRetryDelayMs(result);
   if (retryDelayMs !== null) {
     await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    // The thread may have closed during the wait.
+    if (await isThreadSessionClosed(env, turn.channel, turn.threadTs, turn.sessionId)) return;
     result = await edit();
   }
   if (!result.ok) {
@@ -236,6 +238,18 @@ export async function claimTurnProgress(env: Env, turn: TurnRef): Promise<void> 
   }
 }
 
+async function releaseTurnProgress(env: Env, turn: TurnRef): Promise<void> {
+  try {
+    await createKvCacheStore(env.SLACK_KV).delete(progressKey(turn, "launching"));
+  } catch (error) {
+    log.warn("slack.progress.claim", {
+      ...logBase(turn),
+      outcome: "error",
+      error: error instanceof Error ? error : new Error(String(error)),
+    });
+  }
+}
+
 /**
  * Read a turn's tool calls for a message that replaces the last one, trying
  * once more on failure. Null when publication was revoked, which leaves the
@@ -295,10 +309,14 @@ export async function startTurnProgress(env: Env, turn: TurnRef, card: SessionCa
     const retryDelayMs = slackRetryDelayMs(result);
     if (retryDelayMs !== null) {
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+      // The thread may have closed during the wait.
+      if (await isThreadSessionClosed(env, turn.channel, turn.threadTs, turn.sessionId)) return;
       result = await post();
     }
     if (!result.ok) {
       log.warn("slack.progress.post", { ...base, slack_error: result.error });
+      // Hand the post back to tool-call updates, unless this one may have landed.
+      if (result.error !== "delivery_unknown") await releaseTurnProgress(env, turn);
       return;
     }
     await writeKey(env, turn, "posted", { ts: result.ts, card });

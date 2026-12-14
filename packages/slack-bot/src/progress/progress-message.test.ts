@@ -34,6 +34,9 @@ function memoryEnv(): Env {
       put: vi.fn(async (key: string, value: string) => {
         store.set(key, value);
       }),
+      delete: vi.fn(async (key: string) => {
+        store.delete(key);
+      }),
     },
   } as unknown as Env;
 }
@@ -379,6 +382,49 @@ describe("startTurnProgress", () => {
     await startTurnProgress(env, turn, card);
     expect(postMessage).toHaveBeenCalledOnce();
     expect(hasLink(postMessage)).toBe(false);
+  });
+
+  it("hands the post back to tool-call updates when Slack refuses the launch's post", async () => {
+    const env = memoryEnv();
+    await claimTurnProgress(env, turn);
+    toolCalls();
+    vi.mocked(postMessage).mockResolvedValueOnce({ ok: false, error: "channel_not_found" });
+    await startTurnProgress(env, turn, card);
+
+    toolCalls("read");
+    await updateTurnProgress(env, turn);
+    expect(postMessage).toHaveBeenCalledTimes(2);
+    expect(steps(postMessage, 1)).toEqual([["Exploring the code", "in_progress"]]);
+  });
+
+  it("keeps the claim when the launch's post may have landed", async () => {
+    const env = memoryEnv();
+    await claimTurnProgress(env, turn);
+    toolCalls();
+    vi.mocked(postMessage).mockResolvedValueOnce({ ok: false, error: "delivery_unknown" });
+    await startTurnProgress(env, turn, card);
+
+    toolCalls("read");
+    await updateTurnProgress(env, turn);
+    expect(postMessage).toHaveBeenCalledOnce();
+  });
+
+  it("skips the retry of a rate-limited post once the thread has closed", async () => {
+    vi.useFakeTimers();
+    try {
+      const env = memoryEnv();
+      toolCalls();
+      vi.mocked(postMessage).mockImplementationOnce(async () => {
+        await closeThreadSession(env, "C123", "111.222", "session-1");
+        return { ok: false, error: "ratelimited", retryAfter: 1 } as never;
+      });
+      const started = startTurnProgress(env, turn, card);
+      await vi.runAllTimersAsync();
+      await started;
+      expect(postMessage).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("posts nothing when publication is denied", async () => {
