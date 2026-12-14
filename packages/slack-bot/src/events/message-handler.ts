@@ -1,7 +1,6 @@
 import {
   applyMentionPolicy,
   escapeMrkdwnText,
-  addReaction,
   getChannelInfo,
   getMessageDetails,
   postMessage,
@@ -30,9 +29,9 @@ import {
   type ForwardedMessages,
 } from "../forwarded-messages";
 import { createLogger } from "../logger";
+import { addWorkingReaction, removeWorkingReaction } from "../reactions";
 import { fetchInteractiveThreadContext } from "../interactive-thread-context";
 import {
-  buildWorkingMessage,
   createStartingStatus,
   formatHarnessModelRefusal,
   type StartingStatus,
@@ -408,16 +407,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
       if (!interimFetchFailed) {
         await advanceLastPromptTs(env, channel, threadTs, ts);
       }
-      const reactionResult = await addReaction(env.SLACK_BOT_TOKEN, channel, ts, "eyes");
-      if (!reactionResult.ok && reactionResult.error !== "already_reacted") {
-        log.warn("slack.reaction.add", {
-          trace_id: traceId,
-          channel,
-          message_ts: ts,
-          reaction: "eyes",
-          slack_error: reactionResult.error,
-        });
-      }
+      await addWorkingReaction(env, channel, ts, traceId);
       return;
     }
     if (promptResult.reason === "channel_scope_denied") {
@@ -616,12 +606,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     target_kind: result.target.kind,
     target_id: targetId(result.target),
   });
-  const ack = buildWorkingMessage();
-  const ackResult = await postMessage(env.SLACK_BOT_TOKEN, channel, ack.text, {
-    thread_ts: threadKey,
-    blocks: ack.blocks,
-  });
-  const ackTs = ackResult.ok ? ackResult.ts : undefined;
+  const reacted = await addWorkingReaction(env, channel, ts, traceId);
   startingStatus.show(threadKey, content.title);
   await startingStatus.written();
   const sessionResult = await startSessionAndSendPrompt(env, {
@@ -632,6 +617,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     messageText: formatAttributedRequest(actor.senderLabel, requestText, forwarded.entries),
     actor,
     messageTs: ts,
+    reactionMessageTs: reacted ? ts : undefined,
     previousMessages,
     channelName,
     channelDescription,
@@ -644,15 +630,14 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
   });
   if (!sessionResult) {
     startingStatus.clear();
+    if (reacted) await removeWorkingReaction(env, channel, ts, traceId);
     return;
   }
-  if (ackTs) {
-    await announceLaunchedSession(
-      env,
-      { channel, threadTs: threadKey, ackTs, ownerUserId: user, session: sessionResult },
-      traceId
-    );
-  }
+  await announceLaunchedSession(
+    env,
+    { channel, threadTs: threadKey, ownerUserId: user, session: sessionResult },
+    traceId
+  );
 }
 
 /**
