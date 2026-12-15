@@ -238,6 +238,17 @@ export async function claimTurnProgress(env: Env, turn: TurnRef): Promise<void> 
   }
 }
 
+/**
+ * Whether Slack's own response refused the post. A transport failure, a
+ * timeout or a 5xx can follow a post Slack accepted, so it proves nothing.
+ */
+function isConfirmedRejection(error: string): boolean {
+  return (
+    !["network_error", "timeout", "cancelled", "delivery_unknown"].includes(error) &&
+    !/^http_5\d\d$/.test(error)
+  );
+}
+
 async function releaseTurnProgress(env: Env, turn: TurnRef): Promise<void> {
   try {
     await createKvCacheStore(env.SLACK_KV).delete(progressKey(turn, "launching"));
@@ -306,17 +317,21 @@ export async function startTurnProgress(env: Env, turn: TurnRef, card: SessionCa
     // Tool-call updates post nothing while the claim holds, so a refused post
     // gets one more try.
     let result = await post();
+    // Whether any attempt may have posted although no response confirmed it.
+    let mayHavePosted = !result.ok && !isConfirmedRejection(result.error);
     const retryDelayMs = slackRetryDelayMs(result);
     if (retryDelayMs !== null) {
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
       // The thread may have closed during the wait.
       if (await isThreadSessionClosed(env, turn.channel, turn.threadTs, turn.sessionId)) return;
       result = await post();
+      if (!result.ok && !isConfirmedRejection(result.error)) mayHavePosted = true;
     }
     if (!result.ok) {
       log.warn("slack.progress.post", { ...base, slack_error: result.error });
-      // Hand the post back to tool-call updates, unless this one may have landed.
-      if (result.error !== "delivery_unknown") await releaseTurnProgress(env, turn);
+      // Hand the post back to tool-call updates, unless one may have landed:
+      // then a second post would leave the turn with two plans.
+      if (!mayHavePosted) await releaseTurnProgress(env, turn);
       return;
     }
     await writeKey(env, turn, "posted", { ts: result.ts, card });

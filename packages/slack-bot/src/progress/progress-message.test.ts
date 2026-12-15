@@ -397,16 +397,25 @@ describe("startTurnProgress", () => {
     expect(steps(postMessage, 1)).toEqual([["Exploring the code", "in_progress"]]);
   });
 
-  it("keeps the claim when the launch's post may have landed", async () => {
+  it.each([
+    [["delivery_unknown"]],
+    [["network_error", "channel_not_found"]],
+    [["http_503", "http_503"]],
+  ])("keeps the claim when the launch's post may have landed: %j", async (errors) => {
+    vi.useFakeTimers();
     const env = memoryEnv();
     await claimTurnProgress(env, turn);
     toolCalls();
-    vi.mocked(postMessage).mockResolvedValueOnce({ ok: false, error: "delivery_unknown" });
-    await startTurnProgress(env, turn, card);
+    for (const error of errors) vi.mocked(postMessage).mockResolvedValueOnce({ ok: false, error });
+    const started = startTurnProgress(env, turn, card);
+    await vi.runAllTimersAsync();
+    await started;
+    vi.useRealTimers();
+    expect(postMessage).toHaveBeenCalledTimes(errors.length);
 
     toolCalls("read");
     await updateTurnProgress(env, turn);
-    expect(postMessage).toHaveBeenCalledOnce();
+    expect(postMessage).toHaveBeenCalledTimes(errors.length);
   });
 
   it("skips the retry of a rate-limited post once the thread has closed", async () => {
