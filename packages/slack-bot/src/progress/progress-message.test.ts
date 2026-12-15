@@ -458,6 +458,23 @@ describe("launch plan", () => {
     expect(updateMessage).not.toHaveBeenCalled();
   });
 
+  it("makes no catch-up edit in a thread that closed during an update's edit", async () => {
+    const env = memoryEnv();
+    await claimLaunchPlan(env, turn, posted, card);
+    toolCalls("read");
+    vi.mocked(updateMessage).mockImplementationOnce(async () => {
+      // The thread closes, and the launch replaces the card, during this edit.
+      await closeThreadSession(env, "C123", "111.222", "session-1");
+      await env.SLACK_KV.put(
+        `progress-card:${turn.sessionId}:${turn.messageId}`,
+        JSON.stringify(hinted)
+      );
+      return { ok: true };
+    });
+    await updateTurnProgress(env, turn);
+    expect(updateMessage).toHaveBeenCalledOnce();
+  });
+
   it("loses the turn to an update that posted first, and deletes its plan once finished", async () => {
     const env = memoryEnv();
     toolCalls("read");
@@ -556,6 +573,10 @@ describe("launch plan", () => {
     vi.mocked(env.SLACK_KV.put).mockRejectedValueOnce(new Error("kv down"));
     expect(await claimLaunchPlan(env, turn, posted, card)).toBe("none");
     expect(deleteMessage).not.toHaveBeenCalled();
+    // Tool-call updates hold off rather than post a second plan.
+    toolCalls("read");
+    await updateTurnProgress(env, turn);
+    expect(postMessage).not.toHaveBeenCalled();
   });
 
   it("leaves the turn's plan to tool-call updates when Slack refused the launch's post", async () => {

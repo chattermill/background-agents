@@ -178,6 +178,7 @@ async function editWorking(
   toolCalls: ToolCallSummary[],
   card: SessionCard | undefined
 ): Promise<void> {
+  if (await isThreadSessionClosed(env, turn.channel, turn.threadTs, turn.sessionId)) return;
   const rendered = renderProgress(toolCalls, "working", card);
   const result = await updateMessage(env.SLACK_BOT_TOKEN, turn.channel, ts, rendered.text, {
     blocks: rendered.blocks,
@@ -392,7 +393,9 @@ export async function claimLaunchPlan(
       outcome: "error",
       error: error instanceof Error ? error : new Error(String(error)),
     });
-    // Unknown: keep the plan rather than delete what may be the only one.
+    // Unknown: keep the plan rather than delete what may be the only one, and
+    // hold tool-call updates off it as for a post whose answer was lost.
+    await writeKey(env, turn, "launching", {}, LAUNCH_CLAIM_TTL_MS).catch(() => {});
     return "none";
   }
 }
