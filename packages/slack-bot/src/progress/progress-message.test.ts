@@ -399,9 +399,11 @@ describe("startTurnProgress", () => {
 
   it.each([
     [["delivery_unknown"]],
-    [["network_error", "channel_not_found"]],
-    [["http_503", "http_503"]],
-  ])("keeps the claim when the launch's post may have landed: %j", async (errors) => {
+    [["network_error"]],
+    [["http_503"]],
+    [["invalid_response"]],
+    [["ratelimited", "network_error"]],
+  ])("neither retries nor releases a post that may have landed: %j", async (errors) => {
     vi.useFakeTimers();
     const env = memoryEnv();
     await claimTurnProgress(env, turn);

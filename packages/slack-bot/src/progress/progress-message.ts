@@ -240,12 +240,14 @@ export async function claimTurnProgress(env: Env, turn: TurnRef): Promise<void> 
 
 /**
  * Whether Slack's own response refused the post. A transport failure, a
- * timeout or a 5xx can follow a post Slack accepted, so it proves nothing.
+ * timeout, an unreadable response or a 5xx can follow a post Slack accepted,
+ * so it proves nothing.
  */
 function isConfirmedRejection(error: string): boolean {
   return (
-    !["network_error", "timeout", "cancelled", "delivery_unknown"].includes(error) &&
-    !/^http_5\d\d$/.test(error)
+    !["network_error", "timeout", "cancelled", "delivery_unknown", "invalid_response"].includes(
+      error
+    ) && !/^http_5\d\d$/.test(error)
   );
 }
 
@@ -317,21 +319,20 @@ export async function startTurnProgress(env: Env, turn: TurnRef, card: SessionCa
     // Tool-call updates post nothing while the claim holds, so a refused post
     // gets one more try.
     let result = await post();
-    // Whether any attempt may have posted although no response confirmed it.
-    let mayHavePosted = !result.ok && !isConfirmedRejection(result.error);
+    // Only a post Slack refused is tried again: one that may have landed
+    // would leave the turn with two plans.
     const retryDelayMs = slackRetryDelayMs(result);
-    if (retryDelayMs !== null) {
+    if (!result.ok && retryDelayMs !== null && isConfirmedRejection(result.error)) {
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
       // The thread may have closed during the wait.
       if (await isThreadSessionClosed(env, turn.channel, turn.threadTs, turn.sessionId)) return;
       result = await post();
-      if (!result.ok && !isConfirmedRejection(result.error)) mayHavePosted = true;
     }
     if (!result.ok) {
       log.warn("slack.progress.post", { ...base, slack_error: result.error });
-      // Hand the post back to tool-call updates, unless one may have landed:
-      // then a second post would leave the turn with two plans.
-      if (!mayHavePosted) await releaseTurnProgress(env, turn);
+      // Hand the post back to tool-call updates once Slack refused it. A post
+      // that may have landed keeps the claim until it lapses.
+      if (isConfirmedRejection(result.error)) await releaseTurnProgress(env, turn);
       return;
     }
     await writeKey(env, turn, "posted", { ts: result.ts, card });
