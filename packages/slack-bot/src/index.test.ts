@@ -247,7 +247,7 @@ describe("POST /events", () => {
     slackFetch.mockRestore();
   });
 
-  it("sets Starting status for a new app mention before session creation", async () => {
+  it("sets Starting status for a new app mention once its plan is posted", async () => {
     const order: string[] = [];
     const slackFetch = mockSlackFetch(order);
     const env = makeSessionEnv(order, { teamId: "team-a" });
@@ -270,7 +270,7 @@ describe("POST /events", () => {
 
     await flushWaitUntil(ctx);
     await flushWaitUntil(ctx, 1);
-    expect(ctx.waitUntil).toHaveBeenCalledTimes(3);
+    expect(ctx.waitUntil).toHaveBeenCalledTimes(2);
 
     expect(statusFetchBodies(slackFetch)).toContainEqual(
       expect.objectContaining({
@@ -279,8 +279,12 @@ describe("POST /events", () => {
         status: "processing",
       })
     );
-    expect(startingStatusBodies(slackFetch)).toHaveLength(2);
-    expect(order.indexOf("status")).toBeLessThan(order.indexOf("session"));
+    // Slack's stop button shows with `processing`, so the plan goes up first,
+    // and the prompt only once the status is written.
+    expect(startingStatusBodies(slackFetch)).toHaveLength(1);
+    expect(order.indexOf("session")).toBeLessThan(order.indexOf("post"));
+    expect(order.indexOf("post")).toBeLessThan(order.indexOf("status"));
+    expect(order.indexOf("status")).toBeLessThan(order.indexOf("prompt"));
     expect(mockGetUserInfo).toHaveBeenCalledOnce();
 
     const postBodies = slackApiBodies(slackFetch, "chat.postMessage");
@@ -462,11 +466,8 @@ describe("POST /events", () => {
     if (!pickerBlock) throw new Error("expected request-bound picker block");
     const pickerBlockId = String(pickerBlock.block_id);
     const requestId = pickerBlockId.slice("target_picker:".length);
-    // The question waits on the user, so the thread no longer shows work.
-    expect(statusFetchBodies(slackFetch).map((body) => body.status)).toEqual([
-      "processing",
-      "active",
-    ]);
+    // A question that waits on the user never shows the thread as working.
+    expect(statusFetchBodies(slackFetch)).toEqual([]);
 
     expect(mockGetUserInfo).toHaveBeenCalledOnce();
     await expect(
@@ -794,7 +795,7 @@ describe("POST /events", () => {
     slackFetch.mockRestore();
   });
 
-  it("sets Starting status for a direct message", async () => {
+  it("sets Starting status for a direct message once its plan is posted", async () => {
     const order: string[] = [];
     const slackFetch = mockSlackFetch(order);
     const env = makeSessionEnv(order);
@@ -823,8 +824,9 @@ describe("POST /events", () => {
         status: "processing",
       })
     );
-    expect(startingStatusBodies(slackFetch)).toHaveLength(2);
-    expect(order.indexOf("status")).toBeLessThan(order.indexOf("session"));
+    expect(startingStatusBodies(slackFetch)).toHaveLength(1);
+    expect(order.indexOf("post")).toBeLessThan(order.indexOf("status"));
+    expect(order.indexOf("status")).toBeLessThan(order.indexOf("prompt"));
     expect(sessionFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([
       expect.objectContaining({ teamId: null }),
     ]);
@@ -1575,11 +1577,8 @@ describe("POST /events", () => {
         expect(slackApiBodies(slackFetch, "chat.postMessage")).toEqual([
           expect.objectContaining({ thread_ts: "111.222", text: expect.stringContaining(reply) }),
         ]);
-        // No turn starts, so the request takes back the working status it showed.
-        expect(statusFetchBodies(slackFetch).map((body) => body.status)).toEqual([
-          "processing",
-          "active",
-        ]);
+        // A launch shows the status only once its plan is up, so a refusal shows none.
+        expect(statusFetchBodies(slackFetch)).toEqual([]);
 
         slackFetch.mockRestore();
       }
@@ -1588,7 +1587,6 @@ describe("POST /events", () => {
     it("titles the session with the request's first line", async () => {
       const slackFetch = mockSlackFetch();
       const env = makeSessionEnv([], { teamId: "team-a" });
-      refuseEnrollment(env, unavailable);
       const ctx = makeCtx();
 
       await app.fetch(
@@ -3073,7 +3071,7 @@ describe("POST /events", () => {
         ],
       },
       true,
-      2,
+      0,
       "didn't start on this request",
     ],
     [
@@ -3102,7 +3100,7 @@ describe("POST /events", () => {
         ],
       },
       true,
-      2,
+      0,
       "didn't start on this request",
     ],
     [
@@ -3365,7 +3363,7 @@ describe("POST /interactions", () => {
     slackFetch.mockRestore();
   });
 
-  it("sets Starting status for repo-selection starts before session creation", async () => {
+  it("sets Starting status for repo-selection starts once the plan is posted", async () => {
     const order: string[] = [];
     const slackFetch = mockSlackFetch(order);
     const env = makeSessionEnv(order);
@@ -3409,8 +3407,9 @@ describe("POST /interactions", () => {
       })
     );
     expect(startingStatusBodies(slackFetch)).toHaveLength(1);
-    expect(order.indexOf("repos")).toBeLessThan(order.indexOf("status"));
-    expect(order.indexOf("status")).toBeLessThan(order.indexOf("session"));
+    expect(order.indexOf("session")).toBeLessThan(order.indexOf("post"));
+    expect(order.indexOf("post")).toBeLessThan(order.indexOf("status"));
+    expect(order.indexOf("status")).toBeLessThan(order.indexOf("prompt"));
 
     const postBodies = slackApiBodies(slackFetch, "chat.postMessage");
     expect(postBodies.some((body) => String(body.text).includes("Session started!"))).toBe(false);

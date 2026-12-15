@@ -422,7 +422,11 @@ describe("handleTargetSelection", () => {
     expect(vi.mocked(deletePendingRequest).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(updateMessage).mock.invocationCallOrder[0]
     );
-    // The session is announced for the person who made the request.
+    // The session is announced only once the picker can no longer launch it again.
+    expect(vi.mocked(announceLaunchedSession).mock.invocationCallOrder[0]).toBeGreaterThan(
+      vi.mocked(deletePendingRequest).mock.invocationCallOrder[0]
+    );
+    // It is announced for the person who made the request.
     expect(announceLaunchedSession).toHaveBeenCalledWith(
       expect.anything(),
       {
@@ -448,8 +452,13 @@ describe("handleTargetSelection", () => {
     expect(updateMessage).not.toHaveBeenCalled();
     // The pending request survives too, so a retry can still resolve.
     expect(deletePendingRequest).not.toHaveBeenCalled();
-    // Nothing runs, so the working status the selection showed is taken back.
-    expect(startingStatus.show).toHaveBeenCalledWith("111.222", "Fix the deploy");
+    // The launch shows the status once its plan is posted; nothing runs, so
+    // the selection takes back whatever it showed.
+    expect(startSessionAndSendPrompt).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ startingStatus, statusTitle: "Fix the deploy" })
+    );
+    expect(startingStatus.show).not.toHaveBeenCalled();
     expect(startingStatus.clear).toHaveBeenCalledTimes(1);
   });
 

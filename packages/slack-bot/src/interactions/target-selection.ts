@@ -21,8 +21,8 @@ import {
   getPendingRequest,
 } from "../pending-requests/pending-request-store";
 import {
-  announceLaunchedSession,
   loadAuthoritativeSlackLaunchSettings,
+  announceLaunchedSession,
   startSessionAndSendPrompt,
   type SlackLaunchSettings,
 } from "../sessions/session-launcher";
@@ -273,8 +273,6 @@ export async function handleTargetSelection(
     target_id: targetId(target),
   });
   const startingStatus = createStartingStatus(scheduleBackground, env, channel, traceId);
-  // Newer records hold the request text itself; older ones hold the attributed prompt.
-  startingStatus.show(threadKey, unattributedPrompt ? message : undefined);
   // Records written before the source message was kept have nothing to react to.
   const reacted = sourceMessageTs
     ? await addWorkingReaction(env, channel, sourceMessageTs, traceId)
@@ -284,7 +282,6 @@ export async function handleTargetSelection(
   const messageText = unattributedPrompt
     ? formatAttributedRequest(actor.senderLabel, message, unattributedPrompt.forwardedMessages)
     : message;
-  await startingStatus.written();
   const sessionResult = await startSessionAndSendPrompt(env, {
     target,
     teamId,
@@ -304,6 +301,9 @@ export async function handleTargetSelection(
     imageOnly,
     launchPlan: resolvedLaunchPlan,
     launchSettings,
+    startingStatus,
+    // Newer records hold the request text itself; older ones hold the attributed prompt.
+    statusTitle: unattributedPrompt ? message : undefined,
     traceId,
   });
   // A failed launch leaves the pending request in place and tells the user to

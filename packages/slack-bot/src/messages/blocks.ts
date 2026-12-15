@@ -145,17 +145,17 @@ export function formatSoloThreadEndedNotice(botUserId: string): string {
  * link, and lines for a non-default session or a solo thread, so neither needs
  * a message of its own.
  */
+/** The card with the hint that its owner may reply without a mention. */
+export function withSoloThreadHint(card: SessionCard): SessionCard {
+  return { ...card, notices: [...card.notices, SOLO_THREAD_HINT] };
+}
+
 export function buildSessionCard(options: {
   sessionId: string;
   webAppUrl?: string;
   sessionDefaultsNotice?: string;
-  /** The thread is armed as a solo thread, so its owner may reply without a mention. */
-  soloThreadHint?: boolean;
 }): SessionCard {
-  const notices = [
-    options.sessionDefaultsNotice,
-    options.soloThreadHint ? SOLO_THREAD_HINT : undefined,
-  ].filter((line) => line !== undefined);
+  const notices = options.sessionDefaultsNotice ? [options.sessionDefaultsNotice] : [];
   return {
     ...(options.webAppUrl
       ? { sessionUrl: `${options.webAppUrl}/session/${options.sessionId}` }

@@ -22,16 +22,26 @@ import {
 import { getUserRepoBranchPreference } from "../branch-preferences";
 import {
   buildSessionCard,
+  withSoloThreadHint,
   formatDisabledModelLaunchRefusal,
   formatHarnessLaunchRefusal,
   formatSessionDefaultsNotice,
   formatUnconnectedModelLaunchRefusal,
   type LaunchModelSource,
+  type StartingStatus,
 } from "../messages/blocks";
 import { formatChannelContext, formatThreadContext } from "../messages/context";
 import { branchPreferenceRepo, targetLabel, type SlackSessionTarget } from "../targets";
 import { createLogger } from "../logger";
-import { claimTurnProgress, startTurnProgress } from "../progress/progress-message";
+import {
+  abandonLaunchPlan,
+  claimLaunchPlan,
+  finishLaunchPlan,
+  postLaunchPlan,
+  type LaunchClaim,
+  type LaunchPlan,
+} from "../progress/progress-message";
+import type { SessionCard } from "../progress/plan";
 import { armSoloThread } from "../solo-threads";
 import type { Env } from "../types";
 import type { SlackActorIdentity } from "../user-identity";
@@ -41,14 +51,13 @@ import {
   type ResolvedUserPreferences,
 } from "../user-preferences";
 import { isDirectMessageChannel } from "../dm-utils";
-import { createSession } from "./control-plane-client";
+import { checkPublicationAccess, createSession } from "./control-plane-client";
 import { getAuthoritativeSlackSettings, type SlackSettings } from "../slack-settings";
 import { deliverPrompt } from "./prompt-delivery";
 import { buildThreadSession, storeThreadSession } from "./thread-session-store";
 import {
   normalizeModelSelection,
   sameModelSelection,
-  type ModelSelection,
   type SessionLaunchPlan,
 } from "../inline-flags";
 
@@ -97,6 +106,13 @@ export async function loadAuthoritativeSlackLaunchSettings(
   }
 }
 
+/**
+ * How long a launch spends checking and posting its plan before it sends the
+ * prompt anyway. Slack and the control plane answer well within this; the
+ * Worker's time after the response is limited and the prompt needs most of it.
+ */
+export const LAUNCH_PLAN_BUDGET_MS = 5_000;
+
 export interface StartSessionOptions {
   target: SlackSessionTarget;
   teamId?: string | null;
@@ -122,17 +138,24 @@ export interface StartSessionOptions {
   imageOnly?: boolean;
   launchPlan?: SessionLaunchPlan;
   launchSettings?: SlackLaunchSettings;
+  /**
+   * Shown once the session's plan is in the thread, so Slack's stop button
+   * never shows alone. The caller clears it when the launch returns null.
+   */
+  startingStatus: StartingStatus;
+  /** Slack titles the agent session with its first line. */
+  statusTitle?: string;
   traceId?: string;
 }
 
-/** What the session was actually created with, for its card. */
 export interface StartSessionResult {
   sessionId: string;
   /** The first prompt's message, which keys the first turn's progress message. */
   messageId: string;
-  sessionDefaults: ModelSelection;
-  /** True when those are not the user's App Home preferences. */
-  differsFromUserDefaults: boolean;
+  /** The plan posted before the prompt, and whether it became the first turn's progress message. */
+  plan?: { ts: string; claim: LaunchClaim };
+  /** The plan's card, before the thread is armed as a solo thread. */
+  card: SessionCard;
 }
 
 export async function startSessionAndSendPrompt(
@@ -156,6 +179,8 @@ export async function startSessionAndSendPrompt(
     imageOnly,
     launchPlan,
     launchSettings: providedLaunchSettings,
+    startingStatus,
+    statusTitle,
     traceId,
   } = options;
   // Download image bytes before creating the session: an image-only request
@@ -333,6 +358,36 @@ export async function startSessionAndSendPrompt(
     return null;
   }
 
+  // The plan goes up before the prompt, and the status after it: the turn can
+  // neither end before its status is written nor make a tool call before its
+  // plan exists. A session the channel is not confirmed to see gets no plan;
+  // its tool-call updates are checked the same way.
+  const card = buildSessionCard({
+    sessionId: session.sessionId,
+    webAppUrl: env.WEB_APP_URL,
+    sessionDefaultsNotice: formatSessionDefaultsNotice({
+      sessionDefaults,
+      differsFromUserDefaults,
+    }),
+  });
+  const launchThread = { channel, threadTs, traceId };
+  // The plan is best effort and the prompt waits on it, so both share one
+  // short budget: a plan that may have landed late is held off like any
+  // other unknown post.
+  const budget = AbortSignal.timeout(LAUNCH_PLAN_BUDGET_MS);
+  const access = await Promise.race([
+    checkPublicationAccess(env, session.sessionId, channel, traceId),
+    new Promise<"unavailable">((resolve) =>
+      budget.addEventListener("abort", () => resolve("unavailable"), { once: true })
+    ),
+  ]);
+  const plan: LaunchPlan =
+    access === "allowed" && !budget.aborted
+      ? await postLaunchPlan(env, launchThread, card, budget)
+      : { kind: "refused" };
+  startingStatus.show(threadTs, statusTitle);
+  await startingStatus.written();
+
   const callbackContext: CallbackContext = {
     source: "slack",
     channel,
@@ -360,6 +415,8 @@ export async function startSessionAndSendPrompt(
     traceId,
   });
   if (!delivery.ok) {
+    // Runs alongside the failure notice, so a slow delete cannot hold it up.
+    const abandoned = abandonLaunchPlan(env, launchThread, plan);
     // "no_images_delivered" already told the user nothing ran; the other
     // failures deserve an explicit retry hint against the created session.
     if (delivery.reason === "provider_not_connected") {
@@ -375,16 +432,22 @@ export async function startSessionAndSendPrompt(
         { thread_ts: threadTs }
       );
     }
+    await abandoned;
     return null;
   }
   // First, before anything slow: the first tool call can arrive any time now.
-  await claimTurnProgress(env, {
-    sessionId: session.sessionId,
-    messageId: delivery.data.messageId,
-    channel,
-    threadTs,
-    traceId,
-  });
+  const claim = await claimLaunchPlan(
+    env,
+    {
+      sessionId: session.sessionId,
+      messageId: delivery.data.messageId,
+      channel,
+      threadTs,
+      traceId,
+    },
+    plan,
+    card
+  );
   await storeThreadSession(
     env,
     channel,
@@ -394,16 +457,15 @@ export async function startSessionAndSendPrompt(
   return {
     sessionId: session.sessionId,
     messageId: delivery.data.messageId,
-    sessionDefaults,
-    differsFromUserDefaults,
+    ...(plan.kind === "posted" ? { plan: { ts: plan.ts, claim } } : {}),
+    card,
   };
 }
 
 /**
- * Post the launched session's first progress message, with the session's card
- * under the plan. The thread is armed as a solo thread for the person who
- * launched the session first, so the card carries the solo hint exactly when
- * the thread was armed.
+ * Finish a launch once it has committed: arm the thread as a solo thread for
+ * the person who launched the session, and finish the session's plan, with
+ * the solo hint exactly when the thread was armed.
  */
 export async function announceLaunchedSession(
   env: Env,
@@ -416,17 +478,14 @@ export async function announceLaunchedSession(
   traceId?: string
 ): Promise<void> {
   const { channel, threadTs, ownerUserId, session } = launch;
-  const soloThreadHint = await armSoloThread(env, { channel, threadTs, ownerUserId }, traceId);
-  // No status write here: posting does not clear an agent session's status, and
-  // a fast turn may already have ended, so `processing` again would outlive it.
-  await startTurnProgress(
+  const armed = await armSoloThread(env, { channel, threadTs, ownerUserId }, traceId);
+  if (!session.plan) return;
+  await finishLaunchPlan(
     env,
     { sessionId: session.sessionId, messageId: session.messageId, channel, threadTs, traceId },
-    buildSessionCard({
-      sessionId: session.sessionId,
-      webAppUrl: env.WEB_APP_URL,
-      sessionDefaultsNotice: formatSessionDefaultsNotice(session),
-      soloThreadHint,
-    })
+    session.plan.ts,
+    session.plan.claim,
+    armed ? withSoloThreadHint(session.card) : session.card,
+    armed
   );
 }

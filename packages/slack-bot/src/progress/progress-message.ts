@@ -1,16 +1,18 @@
 /**
  * One progress message per turn: posted in the thread on the turn's first tool
  * call, edited as later tool calls arrive, and settled when the turn ends. A
- * session's first turn is posted by its launch instead, as soon as the session
- * starts, with a "Starting work" step and the session's card under the plan.
+ * session's first turn takes its launch's plan instead, posted before the
+ * prompt is sent, with a "Starting work" step and the session's card under it.
  *
  * Tool-call callbacks, the launch and the turn's completion run in separate
  * invocations, in any order, so the turn's state is write-once KV keys rather
  * than one record updated in place (Workers KV allows one write a second per key):
  *
- * - that the launch will post, written as soon as the session accepts the
- *   prompt, so no tool-call update posts a second message meanwhile;
- * - the message's ts and its card, written by the update or launch that posts it;
+ * - that the launch's plan may have posted though Slack's answer was lost, so
+ *   no tool-call update posts a second message for a while;
+ * - the message's ts and its card, written by the update that posts it or by
+ *   the launch as soon as the session accepts the prompt;
+ * - the card with the solo hint, written by the launch once it arms the thread;
  * - how the turn ended, written by the first settle, even before any post;
  * - that Slack shows the ending, written once the final edit succeeds.
  *
@@ -23,7 +25,7 @@
 
 import { createKvCacheStore } from "@open-inspect/shared/cache-store";
 import { ProtectedReadError } from "@open-inspect/shared/completion/extractor";
-import { postMessage, updateMessage } from "@open-inspect/shared/slack";
+import { deleteMessage, postMessage, updateMessage } from "@open-inspect/shared/slack";
 import type { ToolCallSummary } from "@open-inspect/shared/types/artifacts";
 import { z } from "zod";
 import { fetchToolCalls } from "../completion/extractor";
@@ -38,9 +40,9 @@ const log = createLogger("progress");
 /** Long enough to outlive any turn; the keys are only read while their turn runs or settles. */
 const PROGRESS_TTL_MS = 2 * 24 * 60 * 60 * 1000;
 /**
- * How long tool-call updates leave the first turn's post to its launch. The
- * launch posts within a second or two; past this, an update posts the plan
- * itself, without the card, rather than show nothing.
+ * How long tool-call updates hold off after a launch's plan may have posted.
+ * Past this, an update posts the plan itself, without the card, rather than
+ * risk showing nothing.
  */
 const LAUNCH_CLAIM_TTL_MS = 60_000;
 /** Wait before reading a settling turn's tool calls a second time. */
@@ -64,11 +66,12 @@ export interface TurnRef {
   traceId?: string;
 }
 
-type ProgressKey = "launching" | "posted" | "ended" | "shown";
+type ProgressKey = "launching" | "posted" | "card" | "ended" | "shown";
 
 const KEY_PREFIXES: Record<ProgressKey, string> = {
   launching: "progress-launching",
   posted: "progress",
+  card: "progress-card",
   ended: "progress-ended",
   shown: "progress-shown",
 };
@@ -101,7 +104,13 @@ async function writeKey(
   });
 }
 
-const readPosted = (env: Env, turn: TurnRef) => readKey(env, turn, "posted", postedSchema);
+/** The turn's message, with the card its launch set since posting, if any. */
+async function readPosted(env: Env, turn: TurnRef): Promise<z.infer<typeof postedSchema> | null> {
+  const posted = await readKey(env, turn, "posted", postedSchema);
+  if (!posted) return null;
+  const card = await readKey(env, turn, "card", cardSchema);
+  return card ? { ...posted, card } : posted;
+}
 
 async function readLaunching(env: Env, turn: TurnRef): Promise<boolean> {
   return (await readKey(env, turn, "launching", z.object({}))) !== null;
@@ -162,6 +171,21 @@ async function showEnding(
 }
 
 /** Post or edit the turn's progress message from the tool calls made so far. Never throws. */
+async function editWorking(
+  env: Env,
+  turn: TurnRef,
+  ts: string,
+  toolCalls: ToolCallSummary[],
+  card: SessionCard | undefined
+): Promise<void> {
+  const rendered = renderProgress(toolCalls, "working", card);
+  const result = await updateMessage(env.SLACK_BOT_TOKEN, turn.channel, ts, rendered.text, {
+    blocks: rendered.blocks,
+  });
+  if (!result.ok)
+    log.warn("slack.progress.update", { ...logBase(turn), slack_error: result.error });
+}
+
 export async function updateTurnProgress(env: Env, turn: TurnRef): Promise<void> {
   const base = logBase(turn);
   try {
@@ -178,9 +202,10 @@ export async function updateTurnProgress(env: Env, turn: TurnRef): Promise<void>
     // message is the settle's to finish, and no new one is posted.
     if (await readEnded(env, turn)) return;
     const posted = await readPosted(env, turn);
-    // The launch posts the first turn's message, card and all.
+    // The launch's plan may have posted: wait for the claim to lapse.
     if (!posted && (await readLaunching(env, turn))) return;
-    const rendered = renderProgress(toolCalls, "working", posted?.card);
+    let card = posted?.card;
+    const rendered = renderProgress(toolCalls, "working", card);
     let ts: string;
     if (posted) {
       const result = await updateMessage(
@@ -204,34 +229,38 @@ export async function updateTurnProgress(env: Env, turn: TurnRef): Promise<void>
         log.warn("slack.progress.post", { ...base, slack_error: result.error });
         return;
       }
-      await writeKey(env, turn, "posted", { ts: result.ts });
-      log.info("slack.progress.post", { ...base, outcome: "success" });
-      ts = result.ts;
+      // The launch claimed the turn while this posted: its plan stands, and
+      // the next update edits it.
+      // A failed write leaves the posted message in place rather than risk
+      // deleting the only plan.
+      const own = await writeOwnPosted(env, turn, result.ts).catch(() => true);
+      if (own) {
+        log.info("slack.progress.post", { ...base, outcome: "success" });
+        ts = result.ts;
+      } else {
+        await deleteLosingPlan(env, turn, result.ts);
+        // Show these tool calls on the plan that won instead.
+        const winner = await readPosted(env, turn);
+        if (!winner) return;
+        ts = winner.ts;
+        card = winner.card;
+        await editWorking(env, turn, ts, toolCalls, card);
+      }
+    }
+    // The launch may have replaced the card, such as with the solo hint,
+    // while this edit was on its way: show the latest one.
+    const latest = (await readPosted(env, turn))?.card;
+    if (latest && JSON.stringify(latest) !== JSON.stringify(card)) {
+      card = latest;
+      if (!(await readEnded(env, turn))) await editWorking(env, turn, ts, toolCalls, card);
     }
     // A settle that ran meanwhile either found no message yet, or edited it
     // before this working edit landed. Either way this message needs the ending.
     const ended = await readEnded(env, turn);
-    if (ended) await showEnding(env, turn, ts, ended, toolCalls, posted?.card);
+    if (ended) await showEnding(env, turn, ts, ended, toolCalls, card);
   } catch (error) {
     log.warn("slack.progress.update", {
       ...base,
-      outcome: "error",
-      error: error instanceof Error ? error : new Error(String(error)),
-    });
-  }
-}
-
-/**
- * Claim the first turn's progress message for the launch, so tool-call updates
- * leave it to `startTurnProgress`. Call it as soon as the prompt is accepted.
- * Never throws.
- */
-export async function claimTurnProgress(env: Env, turn: TurnRef): Promise<void> {
-  try {
-    await writeKey(env, turn, "launching", {}, LAUNCH_CLAIM_TTL_MS);
-  } catch (error) {
-    log.warn("slack.progress.claim", {
-      ...logBase(turn),
       outcome: "error",
       error: error instanceof Error ? error : new Error(String(error)),
     });
@@ -249,18 +278,6 @@ function isConfirmedRejection(error: string): boolean {
       error
     ) && !/^http_5\d\d$/.test(error)
   );
-}
-
-async function releaseTurnProgress(env: Env, turn: TurnRef): Promise<void> {
-  try {
-    await createKvCacheStore(env.SLACK_KV).delete(progressKey(turn, "launching"));
-  } catch (error) {
-    log.warn("slack.progress.claim", {
-      ...logBase(turn),
-      outcome: "error",
-      error: error instanceof Error ? error : new Error(String(error)),
-    });
-  }
 }
 
 /**
@@ -291,75 +308,223 @@ async function readCallsForReplace(
   });
 }
 
+/** Where a launch posts its plan, before its session's first turn exists. */
+export interface LaunchThread {
+  channel: string;
+  threadTs: string;
+  traceId?: string;
+}
+
 /**
- * Post a session's first turn's progress message, with `card` under the plan.
- * It shows the turn's steps so far, or its ending when the turn has already
- * settled. Never throws.
+ * A launch's plan message: posted, refused by Slack, or possibly posted when
+ * Slack's answer was lost.
  */
-export async function startTurnProgress(env: Env, turn: TurnRef, card: SessionCard): Promise<void> {
+export type LaunchPlan = { kind: "posted"; ts: string } | { kind: "refused" } | { kind: "unknown" };
+
+/**
+ * Post a new session's plan, with its "Starting work" step and `card` under the
+ * plan, before the session's first prompt is sent. Slack's stop button shows
+ * once the launch sets the session to `processing`, so posting first keeps it
+ * from showing alone. Call it only once the session may be published in the
+ * channel. Never throws.
+ */
+export async function postLaunchPlan(
+  env: Env,
+  thread: LaunchThread,
+  card: SessionCard,
+  signal?: AbortSignal
+): Promise<LaunchPlan> {
+  const base = { trace_id: thread.traceId, channel: thread.channel };
+  try {
+    const rendered = renderProgress([], "working", card);
+    const post = () =>
+      postMessage(env.SLACK_BOT_TOKEN, thread.channel, rendered.text, {
+        thread_ts: thread.threadTs,
+        blocks: rendered.blocks,
+        signal,
+      });
+    // Not tried again: the prompt waits on this post, and a turn whose plan
+    // Slack refused gets one from its tool-call updates.
+    const result = await post();
+    if (result.ok) {
+      log.info("slack.progress.post", { ...base, outcome: "success", first_turn: true });
+      return { kind: "posted", ts: result.ts };
+    }
+    log.warn("slack.progress.post", { ...base, slack_error: result.error, first_turn: true });
+    return isConfirmedRejection(result.error) ? { kind: "refused" } : { kind: "unknown" };
+  } catch (error) {
+    log.warn("slack.progress.post", {
+      ...base,
+      outcome: "error",
+      first_turn: true,
+      error: error instanceof Error ? error : new Error(String(error)),
+    });
+    return { kind: "unknown" };
+  }
+}
+
+/** Whether the launch's plan became the first turn's progress message. */
+export type LaunchClaim = "claimed" | "lost" | "none";
+
+/**
+ * Make the launch's plan the first turn's progress message. Call it as soon as
+ * the session accepts the prompt: the first tool call can arrive any time
+ * after. It only writes the turn's state; `finishLaunchPlan` does the Slack
+ * work. A plan Slack refused leaves the turn to tool-call updates, and one
+ * that may have landed holds them off until the claim lapses. Never throws.
+ */
+export async function claimLaunchPlan(
+  env: Env,
+  turn: TurnRef,
+  plan: LaunchPlan,
+  card: SessionCard
+): Promise<LaunchClaim> {
+  try {
+    if (plan.kind === "refused") return "none";
+    if (plan.kind === "unknown") {
+      await writeKey(env, turn, "launching", {}, LAUNCH_CLAIM_TTL_MS);
+      return "none";
+    }
+    return (await writeOwnPosted(env, turn, plan.ts, card)) ? "claimed" : "lost";
+  } catch (error) {
+    log.warn("slack.progress.claim", {
+      ...logBase(turn),
+      outcome: "error",
+      error: error instanceof Error ? error : new Error(String(error)),
+    });
+    // Unknown: keep the plan rather than delete what may be the only one.
+    return "none";
+  }
+}
+
+/**
+ * Record `ts` as the turn's message unless another already is, and read it
+ * back: an update and the launch can both find none and write at once. False
+ * only when another message is confirmed as the turn's: a read-back that finds
+ * nothing keeps `ts`, since deleting it could remove the only plan. Throws
+ * when the write fails.
+ */
+async function writeOwnPosted(
+  env: Env,
+  turn: TurnRef,
+  ts: string,
+  card?: SessionCard
+): Promise<boolean> {
+  if (await readPosted(env, turn)) return false;
+  try {
+    await writeKey(env, turn, "posted", card ? { ts, card } : { ts });
+  } catch (error) {
+    // A competing write can make this one fail: then the other message won.
+    const stored = await readPosted(env, turn);
+    if (stored) return stored.ts === ts;
+    throw error;
+  }
+  const stored = await readPosted(env, turn);
+  return !stored || stored.ts === ts;
+}
+
+async function deleteLosingPlan(env: Env, turn: TurnRef, ts: string): Promise<void> {
+  // A second plan that never moves would only mislead.
+  const result = await deleteMessage(env.SLACK_BOT_TOKEN, turn.channel, ts);
+  if (!result.ok)
+    log.warn("slack.progress.delete", { ...logBase(turn), slack_error: result.error });
+}
+
+/**
+ * Finish a claimed launch plan once the launch has committed: delete a plan
+ * that lost the turn and put `card` under the winning one, show an ending
+ * that came before the claim, and show `card` when it replaces the posted
+ * one, such as with the solo hint.
+ * Never throws.
+ */
+export async function finishLaunchPlan(
+  env: Env,
+  turn: TurnRef,
+  ts: string,
+  claim: LaunchClaim,
+  card: SessionCard,
+  cardChanged: boolean
+): Promise<void> {
   const base = logBase(turn);
   try {
-    if (await isThreadSessionClosed(env, turn.channel, turn.threadTs, turn.sessionId)) return;
-    // An update posts only once the claim lapses: then its message stands.
-    if (await readPosted(env, turn)) return;
+    if (claim === "none") return;
+    if (claim === "lost") {
+      await deleteLosingPlan(env, turn, ts);
+      // The update's plan won the turn: give it the launch's card.
+      const winner = await readPosted(env, turn);
+      if (!winner) return;
+      ts = winner.ts;
+      cardChanged = true;
+    }
+    if (cardChanged) await writeKey(env, turn, "card", card);
+    const endedBefore = await readEnded(env, turn);
+    // Without an ending or a new card, tool-call updates keep the plan current.
+    if (!endedBefore && !cardChanged) return;
+    let calls = await readCallsForReplace(env, turn, "slack.progress.update");
+    if (!calls) return;
     const ended = await readEnded(env, turn);
-    const calls = await readCallsForReplace(env, turn, "slack.progress.post");
-    if (!calls) {
-      log.info("slack.progress.post", { ...base, outcome: "publication_denied" });
+    // The turn ended during the read: its final tool calls may be newer.
+    if (ended && !endedBefore)
+      calls = await readCallsForReplace(env, turn, "slack.progress.settle");
+    if (!calls) return;
+    if (ended) {
+      await showEnding(env, turn, ts, ended, calls, card);
       return;
     }
     // The thread may have closed while the tool calls were read.
     if (await isThreadSessionClosed(env, turn.channel, turn.threadTs, turn.sessionId)) return;
-    const rendered = renderProgress(calls, ended ?? "working", card);
-    const post = () =>
-      postMessage(env.SLACK_BOT_TOKEN, turn.channel, rendered.text, {
-        thread_ts: turn.threadTs,
-        blocks: rendered.blocks,
-      });
-    // Tool-call updates post nothing while the claim holds, so a refused post
-    // gets one more try.
-    let result = await post();
-    // Only a post Slack refused is tried again: one that may have landed
-    // would leave the turn with two plans.
+    const rendered = renderProgress(calls, "working", card);
+    const result = await updateMessage(env.SLACK_BOT_TOKEN, turn.channel, ts, rendered.text, {
+      blocks: rendered.blocks,
+    });
+    if (!result.ok) {
+      log.warn("slack.progress.update", { ...base, slack_error: result.error });
+      return;
+    }
+    // A settle that ran during this edit may have shown its ending first.
+    const endedSince = await readEnded(env, turn);
+    if (!endedSince) return;
+    const finalCalls = await readCallsForReplace(env, turn, "slack.progress.settle");
+    if (finalCalls) await showEnding(env, turn, ts, endedSince, finalCalls, card);
+  } catch (error) {
+    log.warn("slack.progress.update", {
+      ...base,
+      outcome: "error",
+      error: error instanceof Error ? error : new Error(String(error)),
+    });
+  }
+}
+
+/**
+ * Delete a launch's plan whose prompt was not accepted: no turn will move it,
+ * and the launch tells the thread why. Never throws.
+ */
+export async function abandonLaunchPlan(
+  env: Env,
+  thread: LaunchThread,
+  plan: LaunchPlan
+): Promise<void> {
+  if (plan.kind !== "posted") return;
+  try {
+    const remove = () => deleteMessage(env.SLACK_BOT_TOKEN, thread.channel, plan.ts);
+    // Nothing else ever removes this plan, so a refused delete gets one more try.
+    let result = await remove();
     const retryDelayMs = slackRetryDelayMs(result);
-    if (!result.ok && retryDelayMs !== null && isConfirmedRejection(result.error)) {
+    if (retryDelayMs !== null) {
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
-      // The thread may have closed during the wait.
-      if (await isThreadSessionClosed(env, turn.channel, turn.threadTs, turn.sessionId)) return;
-      result = await post();
+      result = await remove();
     }
     if (!result.ok) {
-      log.warn("slack.progress.post", { ...base, slack_error: result.error });
-      // Hand the post back to tool-call updates once Slack refused it. A post
-      // that may have landed keeps the claim until it lapses.
-      if (isConfirmedRejection(result.error)) await releaseTurnProgress(env, turn);
-      return;
+      log.warn("slack.progress.abandon", {
+        trace_id: thread.traceId,
+        channel: thread.channel,
+        slack_error: result.error,
+      });
     }
-    await writeKey(env, turn, "posted", { ts: result.ts, card });
-    log.info("slack.progress.post", { ...base, outcome: "success", first_turn: true });
-    if (ended) {
-      await writeKey(env, turn, "shown", {});
-      return;
-    }
-    const endedSince = await readEnded(env, turn);
-    if (!endedSince) {
-      // Updates that arrived while this posted found no message: catch up.
-      const latest = await fetchToolCalls(
-        env,
-        turn.sessionId,
-        turn.messageId,
-        turn.channel,
-        turn.traceId
-      ).catch(() => null);
-      if (latest && latest.length !== calls.length) await updateTurnProgress(env, turn);
-      return;
-    }
-    // A settle that ran while this posted found no message: show its ending.
-    const finalCalls = await readCallsForReplace(env, turn, "slack.progress.post");
-    if (finalCalls) await showEnding(env, turn, result.ts, endedSince, finalCalls, card);
   } catch (error) {
-    log.warn("slack.progress.post", {
-      ...base,
+    log.warn("slack.progress.abandon", {
+      trace_id: thread.traceId,
+      channel: thread.channel,
       outcome: "error",
       error: error instanceof Error ? error : new Error(String(error)),
     });
@@ -392,6 +557,12 @@ export async function settleTurnProgress(
       return;
     }
     await showEnding(env, turn, posted.ts, recorded ?? outcome, calls, posted.card);
+    // The launch may have replaced the card, such as with the solo hint,
+    // while this edit was on its way: show the ending again with it.
+    const card = await readKey(env, turn, "card", cardSchema);
+    if (card && JSON.stringify(card) !== JSON.stringify(posted.card)) {
+      await showEnding(env, turn, posted.ts, recorded ?? outcome, calls, card);
+    }
   } catch (error) {
     log.warn("slack.progress.settle", {
       ...base,

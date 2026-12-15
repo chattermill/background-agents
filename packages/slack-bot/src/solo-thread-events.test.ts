@@ -176,12 +176,15 @@ describe("solo threads: untagged follow-ups from the thread's only poster", () =
     env: ReturnType<typeof makeEnv>,
     slackFetch: ReturnType<typeof mockSlackFetch>
   ) {
-    expect(slackCalls(slackFetch, "chat.update", mentionsHint)).toEqual([]);
+    // The plan is posted before the thread is armed, so the hint reaches it in
+    // an edit, and only once the thread is armed.
+    expect(slackCalls(slackFetch, "chat.postMessage", mentionsHint)).toEqual([]);
     const armed = solosPutAs(env, "owned");
-    const hinted = slackCalls(slackFetch, "chat.postMessage", mentionsHint);
-    expect(hinted).toHaveLength(armed.length);
-    hinted.forEach(({ order, body }, i) => {
-      expect(order).toBeGreaterThan(armed[i]);
+    const hinted = slackCalls(slackFetch, "chat.update", mentionsHint);
+    if (armed.length === 0) expect(hinted).toEqual([]);
+    else expect(hinted.length).toBeGreaterThan(0);
+    hinted.forEach(({ order, body }) => {
+      expect(order).toBeGreaterThan(armed[0]);
       expect(String(body.text)).toContain(`\n${HINT}`);
       expect(body.blocks).toContainEqual({
         type: "context",
@@ -266,6 +269,13 @@ describe("solo threads: untagged follow-ups from the thread's only poster", () =
       .map((body) => body.text);
   }
 
+  /** Edits to the first turn's plan, such as the one that adds the solo hint. */
+  function planEdits(slackFetch: ReturnType<typeof mockSlackFetch>) {
+    return slackApiBodies(slackFetch, "chat.update")
+      .filter((body) => (body.blocks as Array<{ type: string }> | undefined)?.[0]?.type === "plan")
+      .map((body) => body.text);
+  }
+
   /** handleChannelTrigger looks up watched channels once a message passes its own filters. */
   function automationLookups(env: ReturnType<typeof makeEnv>) {
     return env.CONTROL_PLANE.fetch.mock.calls.filter(([input]) =>
@@ -282,8 +292,9 @@ describe("solo threads: untagged follow-ups from the thread's only poster", () =
         expect(await soloRecord(env)).toEqual(OWNED);
         expect(threadReads(slackFetch)).toBe(1);
         expect(slackApiBodies(slackFetch, "chat.postMessage")).toEqual([
-          expect.objectContaining({ text: `Working on it: Starting work\n${HINT}` }),
+          expect.objectContaining({ text: "Working on it: Starting work" }),
         ]);
+        expect(planEdits(slackFetch)).toEqual([`Working on it: Starting work\n${HINT}`]);
       }
     );
 
@@ -304,7 +315,8 @@ describe("solo threads: untagged follow-ups from the thread's only poster", () =
       });
       await send(env, mention({ text: "<@UBOT> look into it", ts: "222.333", thread_ts: ROOT_TS }));
       expect(await soloRecord(env)).toEqual(OWNED);
-      expect(sessionCards(current.slackFetch)).toEqual([`Working on it: Starting work\n${HINT}`]);
+      expect(sessionCards(current.slackFetch)).toEqual(["Working on it: Starting work"]);
+      expect(planEdits(current.slackFetch)).toEqual([`Working on it: Starting work\n${HINT}`]);
 
       await send(env, threadReply());
       const prompts = promptFetchBodies(env.CONTROL_PLANE.fetch);
@@ -374,7 +386,8 @@ describe("solo threads: untagged follow-ups from the thread's only poster", () =
       await send(env, mention());
       expect(sessionFetchBodies(env.CONTROL_PLANE.fetch)).toHaveLength(1);
       expect(await soloRecord(env)).toEqual(OWNED);
-      expect(sessionCards(slackFetch)).toEqual([`Working on it: Starting work\n${HINT}`]);
+      expect(sessionCards(slackFetch)).toEqual(["Working on it: Starting work"]);
+      expect(planEdits(slackFetch)).toEqual([`Working on it: Starting work\n${HINT}`]);
     });
 
     async function chooseTarget(env: ReturnType<typeof makeEnv>) {
@@ -406,8 +419,9 @@ describe("solo threads: untagged follow-ups from the thread's only poster", () =
       expect(await soloRecord(env)).toEqual(OWNED);
       expect(slackApiBodies(slackFetch, "chat.update").map((body) => body.text)).toEqual([
         "Using *acme/app*",
+        `Working on it: Starting work\n${HINT}`,
       ]);
-      expect(sessionCards(slackFetch)).toEqual([`Working on it: Starting work\n${HINT}`]);
+      expect(sessionCards(slackFetch)).toEqual(["Working on it: Starting work"]);
     });
 
     it("does not arm after target clarification once another person has replied", async () => {

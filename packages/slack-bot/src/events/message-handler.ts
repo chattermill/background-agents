@@ -50,8 +50,8 @@ import {
   readSessionWork,
 } from "../sessions/control-plane-client";
 import {
-  announceLaunchedSession,
   loadAuthoritativeSlackLaunchSettings,
+  announceLaunchedSession,
   startSessionAndSendPrompt,
   type SlackLaunchSettings,
 } from "../sessions/session-launcher";
@@ -140,9 +140,16 @@ function parseMessageEventContent(
   };
 }
 
-/** Inline overrides show the status themselves once they resolve. */
-function showsStartingStatusNow(content: IncomingMessageContent): boolean {
+/**
+ * Whether a follow-up shows its status as soon as it arrives. Inline overrides
+ * show it once they resolve, and a launch shows it once its plan is posted.
+ */
+function showsStartingStatusNow(
+  content: IncomingMessageContent,
+  admission: Exclude<ThreadSessionAdmission, { kind: "stop" }>
+): boolean {
   return (
+    admission.kind === "followUp" &&
     !content.inlineFlagError &&
     !hasInlinePromptOptions(content.inlinePromptOptions) &&
     hasRunnableContent(content)
@@ -467,13 +474,10 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     return refused();
   }
 
-  // From here the request launches a new session. Any exit before the launch
-  // commits starts no turn, so it takes back the status the request showed.
+  // From here the request launches a new session. The launch shows the status
+  // once its plan is posted, and takes it back if no turn starts.
   const binding = await resolveChannelBinding(env, channel, threadTs || ts, traceId);
-  if (!binding) {
-    startingStatus.clear();
-    return;
-  }
+  if (!binding) return;
   const { teamId } = binding;
   let launchSettings: SlackLaunchSettings | undefined;
   let launchPlan: SessionLaunchPlan | undefined;
@@ -509,7 +513,6 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
       return;
     }
     launchPlan = launchPlanFromTurn(resolvedTurn.turnPlan);
-    startingStatus.show(threadTs || ts, content.title);
   }
 
   const [enrollment, threadHistory] = await Promise.all([
@@ -525,7 +528,6 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
       : undefined,
   ]);
   if (!enrollment.ok) {
-    startingStatus.clear();
     await postMessage(env.SLACK_BOT_TOKEN, channel, enrollment.refusal, {
       thread_ts: threadTs || ts,
     });
@@ -548,8 +550,6 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     traceId
   );
   if (result.needsClarification || !result.target) {
-    // The picker shows the status again once someone chooses a target.
-    startingStatus.clear();
     const catalog = await loadTargetCatalog(env, traceId, channel, user);
     const clarificationThreadTs = threadTs || ts;
     const requestId = crypto.randomUUID();
@@ -607,8 +607,6 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     target_id: targetId(result.target),
   });
   const reacted = await addWorkingReaction(env, channel, ts, traceId);
-  startingStatus.show(threadKey, content.title);
-  await startingStatus.written();
   const sessionResult = await startSessionAndSendPrompt(env, {
     target: result.target,
     teamId,
@@ -626,6 +624,8 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     imageOnly,
     launchPlan,
     launchSettings,
+    startingStatus,
+    statusTitle: content.title,
     traceId,
   });
   if (!sessionResult) {
@@ -678,7 +678,12 @@ export async function handleAppMention(
   const title = requestTitle(event.text);
   const threadKey = event.thread_ts || event.ts;
   const startingStatus = createStartingStatus(scheduleBackground, env, event.channel, traceId);
-  if (messageText && parsedFlags.ok && !hasInlinePromptOptions(parsedFlags.options))
+  if (
+    admission.kind === "followUp" &&
+    messageText &&
+    parsedFlags.ok &&
+    !hasInlinePromptOptions(parsedFlags.options)
+  )
     startingStatus.show(threadKey, title);
 
   // app_mention events don't carry the message's `files` array and may arrive
@@ -734,6 +739,7 @@ export async function handleAppMention(
     inlineFlagError: parsedFlags.ok ? undefined : parsedFlags.error,
   };
   if (
+    admission.kind === "followUp" &&
     parsedFlags.ok &&
     !hasInlinePromptOptions(parsedFlags.options) &&
     !messageText &&
@@ -787,7 +793,7 @@ export async function handleDirectMessage(
   }
   const content = parseMessageEventContent(event, traceId);
   const startingStatus = createStartingStatus(scheduleBackground, env, event.channel, traceId);
-  if (showsStartingStatusNow(content)) {
+  if (showsStartingStatusNow(content, admission)) {
     startingStatus.show(event.thread_ts || event.ts, content.title);
   }
   await handleIncomingMessage({
@@ -886,7 +892,7 @@ export async function handleUntaggedThreadReply(
 
   const { admission, content } = admitted;
   const startingStatus = createStartingStatus(scheduleBackground, env, reply.channel, traceId);
-  if (showsStartingStatusNow(content)) {
+  if (showsStartingStatusNow(content, admission)) {
     startingStatus.show(reply.threadTs, content.title);
   }
   const channelInfo = await getChannelInfo(env.SLACK_BOT_TOKEN, reply.channel).catch(
