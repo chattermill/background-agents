@@ -24,6 +24,7 @@ import type {
 import {
   AUTOMATION_RUN_SUPERSEDED_SKIP_REASON,
   automationInvocationStatusSchema,
+  quotaFallbackSchema,
   DEFAULT_AUTOMATION_MAX_CONCURRENT_RUNS,
 } from "@open-inspect/shared/types/automations";
 import {
@@ -98,6 +99,7 @@ export interface AutomationRow {
    * Optional so rows built for insert may omit it; the column defaults to no retries.
    */
   max_retries?: number;
+  quota_fallback?: string | null;
   /**
    * Sandbox timeout override for this automation's runs; null inherits. Optional so rows
    * built for insert may omit it.
@@ -155,7 +157,8 @@ export const EXECUTION_TIMEOUT_FAILURE_REASON = "execution_timeout";
 const ACTIVE_RUN_STATUSES_SQL = "('starting', 'running', 'retrying')";
 
 /**
- * The run's automation is live and allows another launch after the run's current attempt.
+ * The automation is live and allows another launch. A queued subscription fallback must
+ * still match the configuration at launch and has its own budget of one attempt.
  * One predicate decides whether a failed launch waits, whether a waiting run may relaunch, and
  * whether it is withdrawn. Correlated on `automation_runs`: statements using it must not alias
  * that table.
@@ -163,7 +166,8 @@ const ACTIVE_RUN_STATUSES_SQL = "('starting', 'running', 'retrying')";
 const RETRY_ALLOWED_SQL = `EXISTS (
   SELECT 1 FROM automations a
   WHERE a.id = automation_runs.automation_id AND a.enabled = 1 AND a.deleted_at IS NULL
-    AND automation_runs.attempt <= a.max_retries
+    AND ((automation_runs.quota_session_id IS NULL AND automation_runs.attempt <= a.max_retries)
+      OR (automation_runs.quota_session_id IS NOT NULL AND automation_runs.quota_fallback = a.quota_fallback))
     AND (a.schedule_once_at IS NULL OR a.schedule_once_at = automation_runs.scheduled_at))`;
 
 /** A run the orphan sweep may fail; binds the creation cutoff. */
@@ -228,6 +232,8 @@ export interface AutomationRunRow {
   attempt?: number;
   /** When a `retrying` run launches again; null otherwise. */
   retry_at?: number | null;
+  quota_fallback?: string | null;
+  quota_session_id?: string | null;
 }
 
 export interface ContinuableRunRow extends AutomationRunRow {
@@ -413,6 +419,9 @@ export function toAutomation(
     nextRunAt: row.next_run_at,
     consecutiveFailures: row.consecutive_failures,
     maxRetries: row.max_retries ?? 0,
+    quotaFallback: row.quota_fallback
+      ? quotaFallbackSchema.parse(JSON.parse(row.quota_fallback))
+      : null,
     sandboxTimeoutMs: row.sandbox_timeout_ms ?? null,
     maxConcurrentRuns: row.max_concurrent_runs ?? DEFAULT_AUTOMATION_MAX_CONCURRENT_RUNS,
     cancelInProgress: row.cancel_in_progress === 1,
@@ -442,6 +451,7 @@ export function toAutomationRun(row: EnrichedRunRow): AutomationRun {
     failureReason: row.failure_reason,
     attempt: row.attempt ?? 1,
     retryAt: row.retry_at ?? null,
+    quotaSessionId: row.quota_session_id ?? null,
     scheduledAt: row.scheduled_at,
     startedAt: row.started_at,
     completedAt: row.completed_at,
@@ -575,8 +585,8 @@ export class AutomationStore {
           trigger_type, schedule_cron, schedule_tz, harness, model, reasoning_effort, enabled, next_run_at,
           consecutive_failures, created_by, user_id, created_at, updated_at, deleted_at,
            event_type, trigger_config, trigger_auth_data, owner_team_id, schedule_once_at, max_retries,
-           sandbox_timeout_ms, max_concurrent_runs, cancel_in_progress, commit_status_context)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           sandbox_timeout_ms, max_concurrent_runs, cancel_in_progress, commit_status_context, quota_fallback)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         row.id,
@@ -605,7 +615,8 @@ export class AutomationStore {
         row.sandbox_timeout_ms ?? null,
         row.max_concurrent_runs ?? DEFAULT_AUTOMATION_MAX_CONCURRENT_RUNS,
         row.cancel_in_progress ?? 0,
-        row.commit_status_context ?? null
+        row.commit_status_context ?? null,
+        row.quota_fallback ?? null
       );
   }
 
@@ -829,6 +840,7 @@ export class AutomationStore {
       "enabled",
       "consecutive_failures",
       "max_retries",
+      "quota_fallback",
       "sandbox_timeout_ms",
       "max_concurrent_runs",
       "cancel_in_progress",
@@ -1194,7 +1206,11 @@ export class AutomationStore {
    * completed child to failed would retroactively corrupt its invocation's
    * derived status). Returns false when the guard suppressed the write.
    */
-  async updateRun(id: string, fields: Partial<AutomationRunRow>): Promise<boolean> {
+  async updateRun(
+    id: string,
+    fields: Partial<AutomationRunRow>,
+    sessionId?: string
+  ): Promise<boolean> {
     const setClauses: string[] = [];
     const params: unknown[] = [];
 
@@ -1220,9 +1236,9 @@ export class AutomationStore {
     const result = await this.db
       .prepare(
         `UPDATE automation_runs SET ${setClauses.join(", ")}
-         WHERE id = ? AND status IN ('starting', 'running')`
+         WHERE id = ? AND status IN ('starting', 'running') ${sessionId ? "AND session_id = ?" : ""}`
       )
-      .bind(...params)
+      .bind(...params, ...(sessionId ? [sessionId] : []))
       .run();
     return (result.meta?.changes ?? 0) > 0;
   }
@@ -1238,16 +1254,17 @@ export class AutomationStore {
     id: string,
     sessionId: string,
     startedAt: number,
-    executionDeadlineAt: number
+    executionDeadlineAt: number,
+    quotaFallback: string | null = null
   ): Promise<boolean> {
     const result = await this.db
       .prepare(
         `UPDATE automation_runs
          SET status = 'running', session_id = ?, started_at = ?, execution_deadline_at = ?,
-             first_prompt_pending = 1
+             first_prompt_pending = 1, quota_fallback = ?
          WHERE id = ? AND status = 'starting'`
       )
-      .bind(sessionId, startedAt, executionDeadlineAt, id)
+      .bind(sessionId, startedAt, executionDeadlineAt, quotaFallback, id)
       .run();
     return (result.meta?.changes ?? 0) > 0;
   }
@@ -1256,10 +1273,12 @@ export class AutomationStore {
    * Record that a run's own first prompt is on its session's queue. From here on
    * {@link holdPromptForLaunchingRun} refuses, so follow-ups go straight to the session.
    */
-  async markRunFirstPromptQueued(id: string): Promise<void> {
+  async markRunFirstPromptQueued(id: string, sessionId?: string): Promise<void> {
     await this.db
-      .prepare("UPDATE automation_runs SET first_prompt_pending = 0 WHERE id = ?")
-      .bind(id)
+      .prepare(
+        `UPDATE automation_runs SET first_prompt_pending = 0 WHERE id = ? ${sessionId ? "AND session_id = ?" : ""}`
+      )
+      .bind(id, ...(sessionId ? [sessionId] : []))
       .run();
   }
 
@@ -1297,14 +1316,14 @@ export class AutomationStore {
    * scheduler infers rather than observes, so it is the only one a later
    * success may correct — every other terminal state stays final.
    */
-  async completeTimedOutRun(id: string, completedAt: number): Promise<boolean> {
+  async completeTimedOutRun(id: string, completedAt: number, sessionId: string): Promise<boolean> {
     const result = await this.db
       .prepare(
         `UPDATE automation_runs
          SET status = 'completed', failure_reason = NULL, completed_at = ?
-         WHERE id = ? AND status = 'failed' AND failure_reason = ?`
+         WHERE id = ? AND status = 'failed' AND failure_reason = ? AND session_id = ?`
       )
-      .bind(completedAt, id, EXECUTION_TIMEOUT_FAILURE_REASON)
+      .bind(completedAt, id, EXECUTION_TIMEOUT_FAILURE_REASON, sessionId)
       .run();
     return (result.meta?.changes ?? 0) > 0;
   }
@@ -1361,6 +1380,31 @@ export class AutomationStore {
   }
 
   // --- Launch retries ---
+
+  /** Only scheduled firings can be re-admitted under the owner's authority. Keep the original
+   * session for history and as the durable one-use guard, independent of launch retries. */
+  async queueQuotaFallback(
+    id: string,
+    sessionId: string,
+    reason: string,
+    now: number
+  ): Promise<boolean> {
+    const result = await this.db
+      .prepare(
+        `UPDATE automation_runs
+       SET status = 'retrying', failure_reason = ?, retry_at = ?, quota_session_id = session_id,
+           session_id = NULL, started_at = NULL, execution_deadline_at = NULL, first_prompt_pending = 0
+       WHERE id = ? AND session_id = ? AND status = 'running' AND quota_session_id IS NULL
+         AND EXISTS (SELECT 1 FROM automation_invocations i
+                     WHERE i.id = automation_runs.invocation_id AND i.source = 'schedule')
+         AND EXISTS (SELECT 1 FROM automations a WHERE a.id = automation_runs.automation_id
+                     AND a.enabled = 1 AND a.deleted_at IS NULL AND a.quota_fallback = automation_runs.quota_fallback
+                     AND (a.schedule_once_at IS NULL OR a.schedule_once_at = automation_runs.scheduled_at))`
+      )
+      .bind(reason, now, id, sessionId)
+      .run();
+    return (result.meta?.changes ?? 0) > 0;
+  }
 
   /**
    * Record a launch that failed before its prompt was sent. While the automation allows

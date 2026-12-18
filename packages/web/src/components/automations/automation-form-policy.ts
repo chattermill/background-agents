@@ -20,6 +20,7 @@ import {
   validateAutomationTargetCounts,
   type Automation,
   type AutomationRepositoryInput,
+  type QuotaFallback,
 } from "@open-inspect/shared/types/automations";
 import { isValidHarnessReasoningEffort } from "@open-inspect/shared/harnesses";
 import { DEFAULT_MODEL } from "@open-inspect/shared/models";
@@ -43,6 +44,7 @@ export interface AutomationFormValues {
   scheduleCron?: string;
   scheduleOnceAt?: number;
   scheduleTz?: string;
+  quotaFallback?: QuotaFallback | null;
   /** Launch retries; submitted for schedule triggers only. */
   maxRetries?: number;
   /** Sandbox timeout override for every trigger type; null inherits. */
@@ -226,6 +228,7 @@ export function automationToFormValues(automation: Automation): InitialAutomatio
     eventType: automation.eventType ?? undefined,
     triggerConfig: automation.triggerConfig ?? undefined,
     providerSelections: automation.providerSelections,
+    quotaFallback: automation.quotaFallback,
   };
 }
 

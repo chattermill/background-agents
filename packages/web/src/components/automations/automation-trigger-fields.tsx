@@ -329,7 +329,7 @@ export function AutomationTriggerConfigurationFields({
             </Select>
             <FieldDescription>
               When a scheduled run fails to start, try again after a short wait that doubles each
-              time. Manual runs, and runs that fail after they start, are not retried.
+              time. This setting only covers launch failures. Subscription fallback is separate.
             </FieldDescription>
           </div>
         </>

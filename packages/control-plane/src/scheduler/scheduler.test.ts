@@ -740,7 +740,8 @@ describe("Scheduler", () => {
         expect.any(String),
         expect.any(String),
         expect.any(Number),
-        expect.any(Number)
+        expect.any(Number),
+        null
       );
       await expect(getInitBody(fetchMock)).resolves.toMatchObject({
         userId: sampleAutomation.created_by,
@@ -844,7 +845,8 @@ describe("Scheduler", () => {
         expect.any(String),
         expect.any(String),
         expect.any(Number),
-        expect.any(Number)
+        expect.any(Number),
+        null
       );
       expect(mockStore.updateRun).toHaveBeenCalledWith(
         expect.any(String),
@@ -1443,7 +1445,8 @@ describe("Scheduler", () => {
         children[1].id,
         expect.any(String),
         expect.any(Number),
-        expect.any(Number)
+        expect.any(Number),
+        null
       );
       // One strike for the invocation, not per failed child.
       expect(mockStore.tryMarkInvocationFailureCounted).toHaveBeenCalledTimes(1);
@@ -1649,7 +1652,8 @@ describe("Scheduler", () => {
         expect.any(String),
         expect.any(String),
         expect.any(Number),
-        expect.any(Number)
+        expect.any(Number),
+        null
       );
       expect(mockStore.claimRunSession.mock.invocationCallOrder[0]).toBeLessThan(
         mockSessionStoreCreate.mock.invocationCallOrder[0]
@@ -2352,7 +2356,8 @@ describe("Scheduler", () => {
         expect.any(String),
         expect.any(String),
         expect.any(Number),
-        expect.any(Number)
+        expect.any(Number),
+        null
       );
       await expect(getInitBody(fetchMock)).resolves.toMatchObject({
         scmUserId: "123",
@@ -2691,7 +2696,8 @@ describe("Scheduler", () => {
           expect.any(String),
           expect.any(String),
           expect.any(Number),
-          expect.any(Number)
+          expect.any(Number),
+          null
         );
       });
 

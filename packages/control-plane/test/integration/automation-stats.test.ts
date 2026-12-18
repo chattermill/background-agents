@@ -273,6 +273,29 @@ describe("GET /automations/:id/stats (real D1)", () => {
     expect(costs).toEqual({ "run-root": 2, "run-sessionless": null });
   });
 
+  it("includes the original session and its cost only when readable", async () => {
+    await seedSession("s-backup", { automationId: AUTOMATION_ID, totalCost: 1.25 });
+    await seedSession("s-primary", {
+      automationId: AUTOMATION_ID,
+      userId: OTHER_USER,
+      visibility: "private",
+      totalCost: 0.75,
+    });
+    await seedAutomationRun("run-root", "completed", "s-backup");
+    await env.DB.prepare("UPDATE automation_runs SET quota_session_id = ? WHERE id = ?")
+      .bind("s-primary", "run-root")
+      .run();
+    const runFor = async (userId: string) => {
+      const res = await serviceFetch(`https://cp.test/automations/${AUTOMATION_ID}/runs/run-root`, {
+        as: { userId, role: "member" },
+      });
+      expect(res.status).toBe(200);
+      return (await res.json<{ run: unknown }>()).run;
+    };
+    expect(await runFor(OWNER)).toMatchObject({ sessionCost: 1.25, quotaSessionId: null });
+    expect(await runFor(OTHER_USER)).toMatchObject({ sessionCost: 2, quotaSessionId: "s-primary" });
+  });
+
   it("leaves sub-sessions the viewer cannot read out of a run's cost", async () => {
     await seedSession("s-root", { automationId: AUTOMATION_ID, totalCost: 1.25 });
     await seedSession("s-sub-private", {

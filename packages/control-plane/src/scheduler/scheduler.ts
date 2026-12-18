@@ -30,6 +30,7 @@ import type { AutomationFailureService } from "./failure-service";
 import type { AutomationRecoveryService } from "./recovery-service";
 import type { AutomationEventHandler } from "./event-handler";
 import type { AutomationCommitStatusService } from "./commit-status-service";
+import { subscriptionExhausted } from "./quota-fallback";
 import { TICK_CHILD_LAUNCH_BUDGET } from "./launch-policy";
 
 export interface SchedulerDeps {
@@ -44,6 +45,7 @@ export interface SchedulerDeps {
     | "markRunFirstPromptQueued"
     | "updateRun"
     | "completeTimedOutRun"
+    | "queueQuotaFallback"
   >;
   slack: Pick<AutomationSlackService, "notifyCompletion">;
   commitStatus: Pick<AutomationCommitStatusService, "publish">;
@@ -276,13 +278,28 @@ export class Scheduler {
     // The session ran the run's first prompt, so it was queued even if the
     // launching worker died before recording that. The held-prompt sweep then
     // releases follow-ups held during the launch instead of dropping them.
-    await store.markRunFirstPromptQueued(body.runId);
+    await store.markRunFirstPromptQueued(body.runId, body.sessionId);
 
     // SQL-guarded transition: only an active run may go terminal. When the
     // guard suppresses the write (recovery sweep or a concurrent callback got
     // there first) the callback is acknowledged as ignored — a terminal child
     // must never transition again.
     const now = this.deps.clock.now();
+    if (
+      !body.success &&
+      body.error &&
+      run.quota_fallback &&
+      !run.quota_session_id &&
+      subscriptionExhausted(body.error) &&
+      (await store.queueQuotaFallback(body.runId, body.sessionId, body.error, now))
+    ) {
+      this.deps.log.info("Queued automation subscription fallback", {
+        event: "scheduler.quota_fallback",
+        run_id: body.runId,
+        session_id: body.sessionId,
+      });
+      return;
+    }
     const transitioned = await store.updateRun(
       body.runId,
       body.success
@@ -291,7 +308,8 @@ export class Scheduler {
             status: "failed",
             failure_reason: body.error || "Unknown error",
             completed_at: now,
-          }
+          },
+      body.sessionId
     );
 
     // One exception: the sweep's execution timeout is inferred from silence,
@@ -302,7 +320,9 @@ export class Scheduler {
     // accounting pass into counting a run that is no longer failed. The next
     // fully successful firing resets the streak as it always has.
     const corrected =
-      !transitioned && body.success && (await store.completeTimedOutRun(body.runId, now));
+      !transitioned &&
+      body.success &&
+      (await store.completeTimedOutRun(body.runId, now, body.sessionId));
 
     if (corrected) {
       this.deps.log.warn("Run completed after the sweep declared it lost", {

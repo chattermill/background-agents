@@ -903,6 +903,7 @@ describe("AutomationStore (D1 integration)", () => {
       await seedRun(
         makeRun("auto-ct1", {
           id: "run-ct1",
+          session_id: "session-ct",
           status: "failed",
           failure_reason: "execution_timeout",
           started_at: now - 1000,
@@ -910,7 +911,7 @@ describe("AutomationStore (D1 integration)", () => {
         })
       );
 
-      expect(await store.completeTimedOutRun("run-ct1", now)).toBe(true);
+      expect(await store.completeTimedOutRun("run-ct1", now, "session-ct")).toBe(true);
 
       const run = await store.getRunById("auto-ct1", "run-ct1");
       expect(run!.status).toBe("completed");
@@ -925,6 +926,7 @@ describe("AutomationStore (D1 integration)", () => {
       await seedRun(
         makeRun("auto-ct2", {
           id: "run-ct2",
+          session_id: "session-ct",
           status: "failed",
           failure_reason: "Sandbox crashed",
           started_at: now - 1000,
@@ -932,11 +934,16 @@ describe("AutomationStore (D1 integration)", () => {
         })
       );
       await seedRun(
-        makeRun("auto-ct2", { id: "run-ct3", status: "completed", completed_at: now - 500 })
+        makeRun("auto-ct2", {
+          id: "run-ct3",
+          session_id: "session-ct",
+          status: "completed",
+          completed_at: now - 500,
+        })
       );
 
-      expect(await store.completeTimedOutRun("run-ct2", now)).toBe(false);
-      expect(await store.completeTimedOutRun("run-ct3", now)).toBe(false);
+      expect(await store.completeTimedOutRun("run-ct2", now, "session-ct")).toBe(false);
+      expect(await store.completeTimedOutRun("run-ct3", now, "session-ct")).toBe(false);
       expect((await store.getRunById("auto-ct2", "run-ct2"))!.failure_reason).toBe(
         "Sandbox crashed"
       );

@@ -2,6 +2,7 @@ import type { SandboxSettings } from "@open-inspect/shared/types/integrations";
 import type { SessionContinuityService } from "./session-continuity-service";
 import type * as Crypto from "../auth/crypto";
 import type { AutomationRow, AutomationRunRow, AutomationStore } from "../db/automation-store";
+import { eligibleFallback } from "./quota-fallback";
 import { HarnessAdmissionError } from "../harness-admission";
 import { ProviderAccountSelectionPolicyError } from "../model-provider-accounts/selection-policy";
 import type { Logger } from "../logger";
@@ -46,7 +47,7 @@ export class AutomationRunLaunchService {
     child: AutomationRunRow,
     launch: RunLaunch
   ): Promise<void> {
-    let promptSent = false;
+    let promptedSessionId: string | undefined;
     try {
       if (launch.launchError !== undefined) throw launch.launchError;
       if ("error" in launch.providerAuthSnapshot) throw launch.providerAuthSnapshot.error;
@@ -64,7 +65,8 @@ export class AutomationRunLaunchService {
         child.id,
         sessionId,
         claimedAt,
-        claimedAt + this.deps.executionDeadlineMs(DEPLOYMENT_DEFAULT_SANDBOX_SETTINGS)
+        claimedAt + this.deps.executionDeadlineMs(DEPLOYMENT_DEFAULT_SANDBOX_SETTINGS),
+        eligibleFallback(automation, launch.providerAuthSnapshot.providerAuth)
       );
       if (!claimed) {
         throw new Error("Automation run was recovered before launch claimed its session");
@@ -88,8 +90,8 @@ export class AutomationRunLaunchService {
         return;
       }
       // From here the session may take the prompt even when the call fails, and a second
-      // session would run it twice, so a failure is no longer retried.
-      promptSent = true;
+      // session would run it twice. Only a confirmed quota failure can trigger fallback.
+      promptedSessionId = sessionId;
       await this.deps.enqueueFirstPrompt({
         sessionId,
         automation,
@@ -113,7 +115,7 @@ export class AutomationRunLaunchService {
         this.logLaunchStopped(child);
         return;
       }
-      await this.recordFailure(child, e, launch.retryable && !promptSent);
+      await this.recordFailure(child, e, launch.retryable && !promptedSessionId, promptedSessionId);
     }
   }
 
@@ -160,7 +162,12 @@ export class AutomationRunLaunchService {
    * Record why a run's launch failed, on the row and on `child`. A `retryable` failure waits to
    * relaunch while its automation allows another attempt.
    */
-  async recordFailure(child: AutomationRunRow, error: unknown, retryable: boolean): Promise<void> {
+  async recordFailure(
+    child: AutomationRunRow,
+    error: unknown,
+    retryable: boolean,
+    promptedSessionId?: string
+  ): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
     this.deps.log.error("Failed to launch automation run", {
       event: "scheduler.session_creation_failed",
@@ -201,7 +208,10 @@ export class AutomationRunLaunchService {
           });
         }
       } else {
-        await this.deps.store.updateRun(child.id, { ...outcome, completed_at: failedAt });
+        const fields = { ...outcome, completed_at: failedAt };
+        // An ambiguous enqueue error can arrive after a fast quota callback and relaunch.
+        if (promptedSessionId) await this.deps.store.updateRun(child.id, fields, promptedSessionId);
+        else await this.deps.store.updateRun(child.id, fields);
       }
     } catch (updateError) {
       this.deps.log.error("Failed to record launch failure", {
@@ -222,7 +232,7 @@ export class AutomationRunLaunchService {
    */
   private async releaseFollowUpsHeldDuringLaunch(run: AutomationRunRow): Promise<void> {
     try {
-      await this.deps.store.markRunFirstPromptQueued(run.id);
+      await this.deps.store.markRunFirstPromptQueued(run.id, run.session_id ?? undefined);
       await this.deps.continuity.releaseHeldPrompts(run);
     } catch (error) {
       this.deps.log.error("Failed to release follow-ups held during launch", {

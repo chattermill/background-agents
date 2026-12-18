@@ -2,6 +2,7 @@ import { TEST_MODELS } from "@open-inspect/shared/models";
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AutomationStore, type AutomationRow } from "../../src/db/automation-store";
+import { ModelProviderAccountStore } from "../../src/db/model-provider-accounts";
 import { UserStore } from "../../src/db/user-store";
 import { EnvironmentStore } from "../../src/db/environments";
 import { TeamStore } from "../../src/db/teams";
@@ -71,6 +72,31 @@ describe("automation router authorization", () => {
     });
     expect(deleted.status).toBe(404);
     await expect(deleted.json()).resolves.toEqual({ error: "Automation not found" });
+  });
+
+  it("validates, saves and removes a subscription fallback", async () => {
+    await seedBrowser("member");
+    const store = new AutomationStore(env.DB);
+    await store.create(automation("own-automation", BROWSER_USER_ID));
+    const accountId = "a".repeat(32);
+    await new ModelProviderAccountStore(env.DB).create({
+      id: accountId,
+      provider: "anthropic",
+      displayName: "Backup",
+    });
+    const fallback = { harness: "claude", model: "anthropic/claude-sonnet-5-5", accountId };
+    const update = (quotaFallback: unknown) =>
+      serviceFetch("https://cp.test/automations/own-automation", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quotaFallback }),
+        initialUserRole: "member",
+      });
+    expect((await update({ ...fallback, harness: "opencode" })).status).toBe(400);
+    expect((await update(fallback)).status).toBe(200);
+    expect(JSON.parse((await store.getById("own-automation"))!.quota_fallback!)).toEqual(fallback);
+    expect((await update(null)).status).toBe(200);
+    expect((await store.getById("own-automation"))!.quota_fallback).toBeNull();
   });
 
   it("allows own management and denies another user's automation", async () => {
@@ -229,6 +255,7 @@ describe("automation router authorization", () => {
     expect(await store.getById(row.id)).toEqual({
       ...row,
       max_retries: 0,
+      quota_fallback: null,
       sandbox_timeout_ms: null,
       max_concurrent_runs: 1,
       cancel_in_progress: 0,

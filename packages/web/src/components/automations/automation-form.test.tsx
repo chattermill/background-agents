@@ -389,6 +389,35 @@ describe("automation cron submission", () => {
     expect(screen.getByLabelText("xAI authentication")).toBeDisabled();
   });
 
+  it("preserves a saved fallback during an edit and allows clearing it", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const quotaFallback = {
+      harness: "opencode" as const,
+      model: "xai/grok-4.7",
+      accountId: "b".repeat(32),
+    };
+    const { container } = render(
+      <AutomationForm
+        mode="edit"
+        submitting={false}
+        onSubmit={onSubmit}
+        initialValues={{
+          name: "Daily",
+          instructions: "Review",
+          model: TEST_MODELS.reasoning,
+          quotaFallback,
+        }}
+      />
+    );
+    fireEvent.submit(container.querySelector("form")!);
+    expect(onSubmit.mock.calls[0][0].quotaFallback).toEqual(quotaFallback);
+    await user.click(screen.getByRole("combobox", { name: "Subscription fallback" }));
+    await user.click(screen.getByRole("option", { name: "Off" }));
+    fireEvent.submit(container.querySelector("form")!);
+    expect(onSubmit.mock.calls[1][0].quotaFallback).toBeNull();
+  });
+
   it("retains and submits pins for all providers", () => {
     const onSubmit = vi.fn();
     const providerSelections = {

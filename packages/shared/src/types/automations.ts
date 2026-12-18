@@ -12,14 +12,14 @@ import {
 } from "./repositories";
 import type { AnalyticsDays } from "./analytics";
 import type { RepositoryInput, RepositoryRef } from "./repositories";
-import { modelProviderSelectionsSchema } from "./provider-accounts";
+import { modelProviderAccountIdSchema, modelProviderSelectionsSchema } from "./provider-accounts";
 import { isEnvironmentId } from "./environments";
 import { isValidSandboxTimeoutMs } from "./integrations";
 import { isCanonicalUserId } from "../user-id";
 
 /**
  * `unauthorized` is a terminal, sessionless GitHub repository grant denial. `retrying` is a
- * scheduled run whose launch failed before its prompt was sent, waiting to launch again.
+ * scheduled run waiting for a launch retry or a subscription fallback.
  */
 export type AutomationRunStatus =
   "starting" | "running" | "retrying" | "completed" | "failed" | "skipped" | "unauthorized";
@@ -224,6 +224,13 @@ export const automationRepositoriesInputSchema = createRepositoriesInputSchema(
   MAX_GITHUB_EVENT_AUTOMATION_REPOSITORIES
 );
 
+export const quotaFallbackSchema = z.strictObject({
+  harness: harnessIdSchema,
+  model: z.string().min(1),
+  accountId: modelProviderAccountIdSchema,
+});
+export type QuotaFallback = z.infer<typeof quotaFallbackSchema>;
+
 const automationSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -244,6 +251,7 @@ const automationSchema = z.object({
    * Defaulted so a web build that deploys before its control plane still parses responses.
    */
   maxRetries: z.number().default(0),
+  quotaFallback: quotaFallbackSchema.nullish(),
   /**
    * Sandbox timeout override for this automation's runs; null inherits. Defaulted so a web
    * build that deploys before its control plane still parses responses.
@@ -365,6 +373,7 @@ export const createAutomationRequestSchema = z.object({
    * none.
    */
   maxRetries: maxRetriesSchema.optional(),
+  quotaFallback: quotaFallbackSchema.nullish(),
   /** Sandbox timeout override for this automation's runs. Null or omission inherits. */
   sandboxTimeoutMs: automationSandboxTimeoutMsSchema.nullable().optional(),
   /**
@@ -404,6 +413,7 @@ export const updateAutomationRequestSchema = z.object({
   providerSelections: modelProviderSelectionsSchema.optional(),
   /** Launch retries for scheduled runs; only schedule triggers may set above 0. */
   maxRetries: maxRetriesSchema.optional(),
+  quotaFallback: quotaFallbackSchema.nullish(),
   /** Sandbox timeout override; null clears it back to inheriting, omission keeps it. */
   sandboxTimeoutMs: automationSandboxTimeoutMsSchema.nullable().optional(),
   /**
@@ -429,12 +439,14 @@ export interface AutomationRun {
   sessionId: string | null;
   status: AutomationRunStatus;
   skipReason: string | null;
-  /** While `retrying`, why the last attempt failed to launch. */
+  /** While `retrying`, why the last attempt failed. */
   failureReason: string | null;
   /** Launches so far, counting the current one. */
   attempt: number;
   /** When a `retrying` run launches again; null otherwise. */
   retryAt: number | null;
+  /** The session that exhausted its subscription before fallback. */
+  quotaSessionId?: string | null;
   scheduledAt: number;
   startedAt: number | null;
   completedAt: number | null;

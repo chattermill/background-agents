@@ -687,7 +687,13 @@ describe("GitHub automation routing (real D1 and SessionDO)", () => {
     await expectUnauthorizedRun(id, event);
     const runs = await fetchRuns(id);
     expect(runs).toHaveLength(2);
-    const storedActiveRun = { ...activeRun, attempt: 1, retry_at: null };
+    const storedActiveRun = {
+      ...activeRun,
+      attempt: 1,
+      retry_at: null,
+      quota_fallback: null,
+      quota_session_id: null,
+    };
     expect(runs.find((run) => run.id === activeRun.id)).toEqual(storedActiveRun);
     const store = new AutomationStore(env.DB);
     expect(await store.getActiveRunForKey(id, event.concurrencyKey)).toEqual(storedActiveRun);

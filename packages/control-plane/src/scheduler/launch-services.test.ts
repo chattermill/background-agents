@@ -152,7 +152,13 @@ describe("AutomationRunLaunchService", () => {
     const { deps, service, child, input } = launcherHarness();
     input.instructionsOverride = "Event instructions";
     await service.launch(automation, child, input);
-    expect(deps.store.claimRunSession).toHaveBeenCalledWith(child.id, "session-1", 1_000, 11_000);
+    expect(deps.store.claimRunSession).toHaveBeenCalledWith(
+      child.id,
+      "session-1",
+      1_000,
+      11_000,
+      null
+    );
     expect(deps.sessions.create).toHaveBeenCalledWith(
       expect.objectContaining({ startedAtMs: 1_000, sessionId: "session-1" })
     );
@@ -251,11 +257,15 @@ describe("AutomationRunLaunchService", () => {
     deps.enqueueFirstPrompt.mockRejectedValue(new Error("connection lost after enqueue"));
     await service.launch(automation, child, input);
     expect(deps.store.failLaunchOrRetry).not.toHaveBeenCalled();
-    expect(deps.store.updateRun).toHaveBeenCalledWith(child.id, {
-      status: "failed",
-      failure_reason: "connection lost after enqueue",
-      completed_at: 1_000,
-    });
+    expect(deps.store.updateRun).toHaveBeenCalledWith(
+      child.id,
+      {
+        status: "failed",
+        failure_reason: "connection lost after enqueue",
+        completed_at: 1_000,
+      },
+      "session-1"
+    );
     expect(deps.continuity.releaseHeldPrompts).not.toHaveBeenCalled();
   });
 
@@ -582,7 +592,7 @@ describe("AutomationLaunchAdmissionService", () => {
     deps.validateHarness.mockRejectedValue(error);
 
     expect(await service.resolveProviderAuth(automation)).toEqual({ error });
-    expect(deps.resolveProviderAuth).toHaveBeenCalledWith(automation.id, "codex");
+    expect(deps.resolveProviderAuth).toHaveBeenCalledWith(automation.id, "codex", undefined);
     expect(deps.validateHarness).toHaveBeenCalledWith(
       { harness: "codex", model: automation.model, reasoningEffort: null },
       { openai: "api_key" }

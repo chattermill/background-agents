@@ -1,5 +1,8 @@
 import type * as Crypto from "../auth/crypto";
-import type { AutomationInvocationSource } from "@open-inspect/shared/types/automations";
+import {
+  quotaFallbackSchema,
+  type AutomationInvocationSource,
+} from "@open-inspect/shared/types/automations";
 import {
   isDuplicateKeyError,
   allRunsUnauthorized,
@@ -570,7 +573,7 @@ export class AutomationInvocationService {
   }
 
   /**
-   * Relaunch scheduled runs whose launch failed before their prompt was sent, once their wait
+   * Relaunch scheduled runs waiting for launch retries or subscription fallback once their wait
    * is over, and fail waiting runs their automation no longer allows. Returns claimed attempts,
    * including attempts that fail admission or launch.
    */
@@ -639,7 +642,7 @@ export class AutomationInvocationService {
     if (admitted) {
       await this.deps.launcher.launch(admitted.automation, claimed, admitted.launch);
     } else {
-      await this.deps.launcher.recordFailure(claimed, admissionError, true);
+      await this.deps.launcher.recordFailure(claimed, admissionError, !claimed.quota_session_id);
     }
     if (claimed.status === "running" || claimed.status === "retrying") return true;
     try {
@@ -665,7 +668,13 @@ export class AutomationInvocationService {
     const store = this.deps.store;
     const stored = await store.getById(run.automation_id);
     if (!stored) throw new Error("Automation was deleted before its retry launched");
-    const automation = await store.resolveCanonicalOwner(stored);
+    const owner = await store.resolveCanonicalOwner(stored);
+    const fallback = run.quota_session_id
+      ? quotaFallbackSchema.parse(JSON.parse(run.quota_fallback ?? "null"))
+      : undefined;
+    const automation = fallback
+      ? { ...owner, harness: fallback.harness, model: fallback.model, reasoning_effort: null }
+      : owner;
     const executionPrincipal = ownerExecutionPrincipal(automation);
     if (!executionPrincipal) throw new AutomationExecutionUnauthorizedError();
     const authorization: AutomationExecutionAuthorizationRequest = {
@@ -704,10 +713,10 @@ export class AutomationInvocationService {
       launch: {
         executionPrincipal,
         authorization,
-        providerAuthSnapshot: await this.deps.admission.resolveProviderAuth(automation),
+        providerAuthSnapshot: await this.deps.admission.resolveProviderAuth(automation, fallback),
         targets,
         launchError,
-        retryable: true,
+        retryable: !fallback,
       },
     };
   }

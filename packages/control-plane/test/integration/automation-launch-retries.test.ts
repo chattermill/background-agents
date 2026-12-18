@@ -4,6 +4,7 @@ import { env } from "cloudflare:test";
 import * as automationRepositories from "../../src/automation/repository";
 import { AutomationModelProviderAuthStore } from "../../src/db/automation-model-provider-auth";
 import { AutomationStore, type AutomationRow } from "../../src/db/automation-store";
+import { ModelPreferencesStore } from "../../src/db/model-preferences";
 import { ModelProviderAccountStore } from "../../src/db/model-provider-accounts";
 import { createScheduler } from "../../src/scheduler/factory";
 import { createCloudflareEnv } from "../../src/cloudflare/platform";
@@ -98,6 +99,107 @@ describe.each(["recurring", "one-shot"] as const)("%s scheduled launch retries",
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  async function startSubscriptionRun() {
+    const session = sessionStub();
+    session.behavior.initOk = true;
+    const accounts = new ModelProviderAccountStore(env.DB);
+    const primary = "a".repeat(32);
+    const backup = "b".repeat(32);
+    await accounts.create({ id: primary, provider: "anthropic", displayName: "Primary" });
+    await accounts.create({ id: backup, provider: "xai", displayName: "Backup" });
+    await new ModelPreferencesStore(env.DB).applyChanges([
+      { modelId: "xai/grok-4.7", enabled: true },
+    ]);
+    await createOverdueAutomation({
+      harness: "claude",
+      model: "anthropic/claude-sonnet-5-5",
+      max_retries: 0,
+      quota_fallback: JSON.stringify({
+        harness: "opencode",
+        model: "xai/grok-4.7",
+        accountId: backup,
+      }),
+    });
+    await sqlDatabase(env.DB).batch(
+      new AutomationModelProviderAuthStore(env.DB).bindReplace(
+        AUTOMATION_ID,
+        { anthropic: { mode: "provider_account", accountId: primary } },
+        Date.now()
+      )
+    );
+    await session.scheduler().tick();
+    const run = await onlyRun();
+    expect(run).toMatchObject({ status: "running", session_id: expect.any(String) });
+    const failure = {
+      automationId: AUTOMATION_ID,
+      runId: run.id,
+      sessionId: run.session_id!,
+      messageId: "msg-1",
+      success: false,
+      error: "Anthropic subscription limit reached (five_hour). 429",
+    };
+    return { session, failure, accounts, backup };
+  }
+
+  it.each([true, false])(
+    "tries one new subscription session and accounts only its outcome (success %s)",
+    async (success) => {
+      const { session, failure, backup } = await startSubscriptionRun();
+      await Promise.all([
+        session.scheduler().runComplete(failure),
+        session.scheduler().runComplete(failure),
+      ]);
+      expect(await onlyRun()).toMatchObject({
+        status: "retrying",
+        quota_session_id: failure.sessionId,
+      });
+      expect((await store().getById(AUTOMATION_ID))!.consecutive_failures).toBe(0);
+      await session.scheduler().tick();
+      const next = await onlyRun();
+      expect(next).toMatchObject({ status: "running", attempt: 2, session_id: expect.any(String) });
+      expect(next.session_id).not.toBe(failure.sessionId);
+      expect(
+        await env.DB.prepare("SELECT harness, model FROM sessions WHERE id = ?")
+          .bind(next.session_id)
+          .first()
+      ).toMatchObject({ harness: "opencode", model: "xai/grok-4.7" });
+      expect(
+        await env.DB.prepare(
+          "SELECT provider_account_id FROM session_model_provider_auth WHERE session_id = ? AND provider = 'xai'"
+        )
+          .bind(next.session_id)
+          .first()
+      ).toMatchObject({ provider_account_id: backup });
+      await session.scheduler().runComplete({ ...failure, success: true });
+      expect((await onlyRun()).status).toBe("running");
+      await session.scheduler().runComplete({ ...failure, sessionId: next.session_id!, success });
+      await session.scheduler().tick();
+      expect((await onlyRun()).status).toBe(success ? "completed" : "failed");
+      expect((await store().getById(AUTOMATION_ID))!.consecutive_failures).toBe(success ? 0 : 1);
+      expect(session.calls("/internal/prompt")).toHaveLength(2);
+    }
+  );
+
+  it("withdraws a queued fallback if the configuration is removed", async () => {
+    const { session, failure } = await startSubscriptionRun();
+    await session.scheduler().runComplete(failure);
+    await env.DB.prepare("UPDATE automations SET quota_fallback = NULL WHERE id = ?")
+      .bind(AUTOMATION_ID)
+      .run();
+    await session.scheduler().tick();
+    expect(await onlyRun()).toMatchObject({ status: "failed", attempt: 1 });
+    expect(session.calls("/internal/prompt")).toHaveLength(1);
+  });
+
+  it("fails closed if the backup subscription was archived", async () => {
+    const { session, failure, accounts, backup } = await startSubscriptionRun();
+    await session.scheduler().runComplete(failure);
+    await accounts.archive(backup, null);
+    await session.scheduler().tick();
+    expect(await onlyRun()).toMatchObject({ status: "failed", attempt: 2 });
+    expect(session.calls("/internal/prompt")).toHaveLength(1);
   });
 
   it("waits to relaunch a run whose session fails to start, without a failure strike", async () => {

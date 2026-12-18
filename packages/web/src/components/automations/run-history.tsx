@@ -73,7 +73,7 @@ function RunReason({ run }: { run: AutomationRun }) {
     const reason = run.failureReason ? `: ${formatRunReason(run.failureReason)}` : "";
     const retryAt = run.retryAt ? ` at ${new Date(run.retryAt).toLocaleTimeString()}` : "";
     return (
-      <p className="mt-1 text-xs text-warning">{`Launch failed${reason}. Retrying${retryAt}.`}</p>
+      <p className="mt-1 text-xs text-warning">{`${run.quotaSessionId ? "Subscription limit reached" : "Launch failed"}${reason}. Retrying${retryAt}.`}</p>
     );
   }
   if (run.failureReason) {
@@ -109,9 +109,21 @@ function invocationCost(invocation: AutomationInvocation): number | null {
 
 /** How many launches a run has taken, once it has relaunched. */
 function RunAttempt({ run }: { run: AutomationRun }) {
-  return run.attempt > 1 ? (
-    <span className="text-xs text-muted-foreground">Attempt {run.attempt}</span>
-  ) : null;
+  return (
+    <>
+      {run.quotaSessionId && (
+        <Link
+          href={`/session/${run.quotaSessionId}`}
+          className="text-xs text-accent hover:underline"
+        >
+          Original session
+        </Link>
+      )}
+      {run.attempt > 1 ? (
+        <span className="text-xs text-muted-foreground">Attempt {run.attempt}</span>
+      ) : null}
+    </>
+  );
 }
 
 function formatRunCounts(runs: AutomationRun[]): string {

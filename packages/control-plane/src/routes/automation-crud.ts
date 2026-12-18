@@ -53,6 +53,7 @@ import {
   ProviderSelectionError,
   parseAndValidateProviderSelections,
 } from "../model-provider-accounts/provider-selections";
+import { resolveQuotaFallbackAuth } from "../scheduler/quota-fallback";
 import { generateId } from "../auth/crypto";
 import {
   applyIdentityEnforcement,
@@ -253,6 +254,8 @@ async function handleCreateAutomation(
 
   const isSchedule = triggerType === "schedule";
 
+  if (body.quotaFallback && !isSchedule)
+    return error("quotaFallback requires a schedule trigger", 400);
   if (body.maxRetries && !isSchedule) return error(MAX_RETRIES_SCHEDULE_ONLY_ERROR, 400);
   if (
     exceedsSerializedConcurrency(body.maxConcurrentRuns) &&
@@ -388,6 +391,7 @@ async function handleCreateAutomation(
   if (harnessAuthIncompatibility) return error(harnessAuthIncompatibility.message, 400);
   try {
     await validateHarnessAutomationAuth(ctx.db, harness, model, providerSelections);
+    if (body.quotaFallback) await resolveQuotaFallbackAuth(ctx.db, body.quotaFallback);
   } catch (cause) {
     if (cause instanceof HarnessAdmissionError) return harnessErrorResponse(cause);
     if (cause instanceof ProviderAccountSelectionPolicyError)
@@ -439,6 +443,7 @@ async function handleCreateAutomation(
     next_run_at: nextRunAt,
     consecutive_failures: 0,
     max_retries: body.maxRetries ?? 0,
+    quota_fallback: body.quotaFallback ? JSON.stringify(body.quotaFallback) : null,
     sandbox_timeout_ms: body.sandboxTimeoutMs ?? null,
     max_concurrent_runs: body.maxConcurrentRuns ?? DEFAULT_AUTOMATION_MAX_CONCURRENT_RUNS,
     cancel_in_progress: body.cancelInProgress ? 1 : 0,
@@ -561,6 +566,8 @@ async function handleUpdateAutomation(
   if (body.triggerConfig !== undefined && existingTriggerType === "schedule") {
     return error("Cannot set triggerConfig on schedule automations", 400);
   }
+  if (body.quotaFallback && existingTriggerType !== "schedule")
+    return error("quotaFallback requires a schedule trigger", 400);
   if (body.maxRetries && existingTriggerType !== "schedule") {
     return error(MAX_RETRIES_SCHEDULE_ONLY_ERROR, 400);
   }
@@ -665,6 +672,7 @@ async function handleUpdateAutomation(
   const requestedReasoningEffort = body.reasoningEffort;
   let updatedSelection;
   try {
+    if (body.quotaFallback) await resolveQuotaFallbackAuth(ctx.db, body.quotaFallback);
     updatedSelection = await resolveHarnessAutomationUpdate(
       ctx.db,
       { model: existing.model, reasoningEffort: existing.reasoning_effort },
@@ -716,6 +724,8 @@ async function handleUpdateAutomation(
     updateFields.schedule_once_at = body.scheduleOnceAt;
   }
   if (body.scheduleTz !== undefined) updateFields.schedule_tz = body.scheduleTz;
+  if (body.quotaFallback !== undefined)
+    updateFields.quota_fallback = body.quotaFallback ? JSON.stringify(body.quotaFallback) : null;
   if (body.maxRetries !== undefined) updateFields.max_retries = body.maxRetries;
   // Runs already launched keep the budget their session was created with; null
   // clears the override back to inheriting.

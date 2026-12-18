@@ -39,6 +39,7 @@ function harness() {
   type Store = SchedulerDeps["store"];
   const deps = {
     store: {
+      queueQuotaFallback: vi.fn<Store["queueQuotaFallback"]>(),
       getRunById: vi.fn<Store["getRunById"]>().mockResolvedValue(run),
       markRunFirstPromptQueued: vi
         .fn<Store["markRunFirstPromptQueued"]>()
@@ -100,11 +101,18 @@ describe("Scheduler.runComplete", () => {
       await expect(scheduler.runComplete(body)).resolves.toBeUndefined();
 
       expect(deps.store.getRunById).toHaveBeenCalledExactlyOnceWith("auto-1", "run-1");
-      expect(deps.store.markRunFirstPromptQueued).toHaveBeenCalledExactlyOnceWith("run-1");
-      expect(deps.store.updateRun).toHaveBeenCalledExactlyOnceWith("run-1", {
-        ...update,
-        completed_at: nowMs,
-      });
+      expect(deps.store.markRunFirstPromptQueued).toHaveBeenCalledExactlyOnceWith(
+        "run-1",
+        "sess-1"
+      );
+      expect(deps.store.updateRun).toHaveBeenCalledExactlyOnceWith(
+        "run-1",
+        {
+          ...update,
+          completed_at: nowMs,
+        },
+        "sess-1"
+      );
       expect(deps.store.completeTimedOutRun).not.toHaveBeenCalled();
       expect(deps.failures.applyInvocationOutcome).toHaveBeenCalledExactlyOnceWith(
         "auto-1",
@@ -143,9 +151,13 @@ describe("Scheduler.runComplete", () => {
 
     await expect(scheduler.runComplete({ ...completion, success })).resolves.toBeUndefined();
 
-    expect(deps.store.markRunFirstPromptQueued).toHaveBeenCalledExactlyOnceWith("run-1");
+    expect(deps.store.markRunFirstPromptQueued).toHaveBeenCalledExactlyOnceWith("run-1", "sess-1");
     if (success) {
-      expect(deps.store.completeTimedOutRun).toHaveBeenCalledExactlyOnceWith("run-1", nowMs);
+      expect(deps.store.completeTimedOutRun).toHaveBeenCalledExactlyOnceWith(
+        "run-1",
+        nowMs,
+        "sess-1"
+      );
     } else {
       expect(deps.store.completeTimedOutRun).not.toHaveBeenCalled();
     }
@@ -162,7 +174,11 @@ describe("Scheduler.runComplete", () => {
 
     await scheduler.runComplete(completion);
 
-    expect(deps.store.completeTimedOutRun).toHaveBeenCalledExactlyOnceWith("run-1", nowMs);
+    expect(deps.store.completeTimedOutRun).toHaveBeenCalledExactlyOnceWith(
+      "run-1",
+      nowMs,
+      "sess-1"
+    );
     expect(deps.failures.applyInvocationOutcome).not.toHaveBeenCalled();
     expect(deps.slack.notifyCompletion).toHaveBeenCalledExactlyOnceWith(timedOutRun, completion);
     expect(deps.commitStatus.publish).toHaveBeenCalledExactlyOnceWith(

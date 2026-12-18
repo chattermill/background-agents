@@ -534,6 +534,25 @@ class TestTranslation:
         assert outcome.success is False
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("window", ["five_hour", "seven_day", "seven_day_opus"])
+    async def test_rejected_subscription_window_reaches_failed_outcome(
+        self, tmp_path: Path, window: str
+    ) -> None:
+        turn = [
+            RateLimitEvent(
+                rate_limit_info=RateLimitInfo(status="rejected", rate_limit_type=window),
+                uuid="u",
+                session_id="s",
+            ),
+            _result(0.0, subtype="error_during_execution", is_error=True, result="429"),
+        ]
+        h = Harness(tmp_path, turns=[turn])
+        await h.harness.open()
+        await h.harness.create_session()
+        _, outcome = await _run(h.harness)
+        assert outcome.error == f"Anthropic subscription limit reached ({window}). 429"
+
+    @pytest.mark.asyncio
     async def test_result_error_fails_the_turn(self, tmp_path: Path) -> None:
         h = Harness(
             tmp_path,

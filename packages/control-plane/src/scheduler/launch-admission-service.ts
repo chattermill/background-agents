@@ -1,4 +1,5 @@
 import { getValidHarnessOrDefault, type HarnessId } from "@open-inspect/shared/harnesses";
+import type { QuotaFallback } from "@open-inspect/shared/types/automations";
 import type { Team } from "@open-inspect/shared/types/teams";
 import type { AutomationRow, AutomationRunRow, TeamGrantsVersion } from "../db/automation-store";
 import type { TeamRepositoryGrantStore } from "../db/team-repository-grants";
@@ -16,7 +17,10 @@ export interface LaunchAdmissionOperations {
     targets: ReadonlyMap<string, LaunchTargetSnapshot>;
     teamGrantsVersion: TeamGrantsVersion;
   } | null>;
-  resolveProviderAuth(automation: AutomationRow): Promise<ProviderAuthSnapshot>;
+  resolveProviderAuth(
+    automation: AutomationRow,
+    fallback?: QuotaFallback
+  ): Promise<ProviderAuthSnapshot>;
 }
 
 export interface AutomationLaunchAdmissionServiceDeps {
@@ -24,7 +28,8 @@ export interface AutomationLaunchAdmissionServiceDeps {
   grants: Pick<TeamRepositoryGrantStore, "covers">;
   resolveProviderAuth(
     automationId: string,
-    harness: HarnessId
+    harness: HarnessId,
+    fallback?: QuotaFallback
   ): Promise<SessionModelProviderAuthInput[]>;
   validateHarness(
     input: Parameters<typeof validateHarnessExecution>[1],
@@ -58,10 +63,13 @@ export class AutomationLaunchAdmissionService implements LaunchAdmissionOperatio
   }
 
   /** Freeze provider routing before admission; configuration errors become child launch failures. */
-  async resolveProviderAuth(automation: AutomationRow): Promise<ProviderAuthSnapshot> {
+  async resolveProviderAuth(
+    automation: AutomationRow,
+    fallback?: QuotaFallback
+  ): Promise<ProviderAuthSnapshot> {
     try {
       const harness = getValidHarnessOrDefault(automation.harness);
-      const providerAuth = await this.deps.resolveProviderAuth(automation.id, harness);
+      const providerAuth = await this.deps.resolveProviderAuth(automation.id, harness, fallback);
       await this.deps.validateHarness(
         { harness, model: automation.model, reasoningEffort: automation.reasoning_effort },
         Object.fromEntries(providerAuth.map((auth) => [auth.provider, auth.authMode]))

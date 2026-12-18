@@ -55,7 +55,11 @@ async function readableRunSessionIds(
   breakGlass: "exclude" | "audit"
 ): Promise<ReadonlySet<string>> {
   const viewer = admittedAutomation(ctx).viewer;
-  const sessionIds = [...new Set(runs.flatMap((run) => (run.sessionId ? [run.sessionId] : [])))];
+  const sessionIds = [
+    ...new Set(
+      runs.flatMap((run) => [run.sessionId, run.quotaSessionId]).filter((id): id is string => !!id)
+    ),
+  ];
   const [sessions, collaborators] = await Promise.all([
     new SessionIndexStore(ctx.db).getByIds(sessionIds),
     new SessionCollaboratorStore(ctx.db).listForSessions(sessionIds),
@@ -102,10 +106,19 @@ function redactRunSession(
   readable: ReadonlySet<string>,
   costs: ReadonlyMap<string, number>
 ): AutomationRun {
-  if (run.sessionId && readable.has(run.sessionId)) {
-    return { ...run, sessionCost: costs.get(run.sessionId) ?? null };
-  }
-  return { ...run, sessionId: null, sessionTitle: null, artifactSummary: null, sessionCost: null };
+  const quotaSessionId =
+    run.quotaSessionId && readable.has(run.quotaSessionId) ? run.quotaSessionId : null;
+  const sessionId = run.sessionId && readable.has(run.sessionId) ? run.sessionId : null;
+  const amounts = [sessionId, quotaSessionId].flatMap((id) =>
+    id && costs.has(id) ? [costs.get(id)!] : []
+  );
+  const sessionCost = amounts.length ? amounts.reduce((sum, cost) => sum + cost, 0) : null;
+  return {
+    ...run,
+    quotaSessionId,
+    sessionCost,
+    ...(sessionId ? {} : { sessionId: null, sessionTitle: null, artifactSummary: null }),
+  };
 }
 
 /** GET /automations/:id/invocations — one row per firing; `total` counts invocations. */

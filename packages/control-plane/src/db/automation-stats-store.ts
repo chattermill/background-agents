@@ -50,6 +50,9 @@ const RUN_SESSIONS_CTE = `run_sessions AS (
   FROM automation_runs
   WHERE automation_id = ? AND session_id IS NOT NULL
   GROUP BY session_id
+  UNION ALL
+  SELECT quota_session_id, 1 FROM automation_runs
+  WHERE automation_id = ? AND quota_session_id IS NOT NULL
 )`;
 
 export class AutomationStatsStore {
@@ -98,7 +101,7 @@ export class AutomationStatsStore {
            GROUP BY d.day_index
            ORDER BY d.day_index ASC`
         )
-        .bind(automationId, firstDay, lastDay, ...visible.params),
+        .bind(automationId, automationId, firstDay, lastDay, ...visible.params),
       this.db
         .prepare(
           `WITH ${RUN_SESSIONS_CTE}
@@ -109,7 +112,7 @@ export class AutomationStatsStore {
            WHERE p.lifecycle_state = 'merged' AND p.merged_at >= ? AND p.merged_at < ?
              AND ${visible.sql}`
         )
-        .bind(automationId, windowStart, windowEnd, ...visible.params),
+        .bind(automationId, automationId, windowStart, windowEnd, ...visible.params),
     ]);
 
     const runCounts = parseRows(counts?.results, runCountsRowSchema, "automation run counts")[0];
