@@ -112,9 +112,14 @@ A transient outage can stop a scheduled run from starting, for example when its 
 
 For scheduled, manual and event-triggered runs, choose **Subscription fallback** in the automation editor. Select a different connected account, model and harness. For example, a scheduled run on an Anthropic subscription can retry on a SuperGrok account with OpenCode. Enable the backup model in Settings first. The fallback is off by default and independent of **Retries**.
 
-When a session fails with a recognized subscription usage limit, the scheduler queues one fresh session for that target on the next retry sweep. The original session remains linked in run history. The new session uses the current automation instructions and the backup model's default reasoning effort. **It starts over and can repeat actions already taken.** Enable this only for tasks that are safe to repeat and whose data the backup provider may process.
+When a session fails with a recognized subscription usage limit, the scheduler queues one fresh session for that target on the next retry sweep. The original session remains linked in run history. The new session uses the backup model's default reasoning effort.
 
-Only the final outcome counts toward auto-pause. A disabled automation, a changed or removed fallback, or an unavailable backup account stops the retry. Manual retries retain the requester and their permission limits. Manual and event retries use the original first prompt. API keys, generic rate limits and context-window errors do not trigger fallback.
+- **Scheduled runs** use the current automation instructions, including any edits made since the first attempt.
+- **Manual and event-triggered runs** replay the original first prompt, even if the instructions have changed. Manual retries retain the requester's identity and permission limits.
+
+**The retry starts over and can repeat actions already taken.** Enable this only for tasks that are safe to repeat and whose data the backup provider may process.
+
+Only the final outcome counts toward auto-pause. A disabled automation, a changed or removed fallback, or an unavailable backup account stops the retry. API keys, generic rate limits and context-window errors do not trigger fallback.
 
 ## Multi-repository schedules
 
