@@ -198,8 +198,7 @@ export function AutomationForm({
       providerAccounts.defaults.find((item) => item.provider === primaryProvider)
         ?.providerAccountId)
     : undefined;
-  const duplicateAccount =
-    isSchedule && quotaFallback !== null && quotaFallback.accountId === primaryAccount;
+  const duplicateAccount = quotaFallback !== null && quotaFallback.accountId === primaryAccount;
   const modelError =
     modelSelection.availability.status === "unavailable" ? (
       modelSelection.availability.reason === "provider_not_connected" && !keptModelBlocked ? (
@@ -284,7 +283,7 @@ export function AutomationForm({
       return;
     onSubmit({
       ...formEvaluation.values,
-      ...(isSchedule && (quotaFallback || initialValues?.quotaFallback) ? { quotaFallback } : {}),
+      ...(quotaFallback || initialValues?.quotaFallback ? { quotaFallback } : {}),
       ...(mode === "create" ? { teamId } : {}),
     });
   };
@@ -372,17 +371,15 @@ export function AutomationForm({
         ))}
       </fieldset>
 
-      {isSchedule && (
-        <QuotaFallbackField
-          description="Choose a different subscription to retry a scheduled run once when its usage limit is reached. The new session starts from the beginning and may repeat earlier actions. API keys and manual runs are excluded."
-          models={enabledModelOptions}
-          accounts={providerAccounts.accounts}
-          duplicateAccount={duplicateAccount}
-          value={quotaFallback}
-          disabled={submitting}
-          onChange={setQuotaFallback}
-        />
-      )}
+      <QuotaFallbackField
+        description="Choose a different subscription to retry a run once when its usage limit is reached. The new session starts from the beginning and may repeat earlier actions. API keys are excluded."
+        models={enabledModelOptions}
+        accounts={providerAccounts.accounts}
+        duplicateAccount={duplicateAccount}
+        value={quotaFallback}
+        disabled={submitting}
+        onChange={setQuotaFallback}
+      />
 
       <AutomationTriggerConfigurationFields
         key={triggerChoiceOf(trigger)}

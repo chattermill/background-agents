@@ -74,7 +74,8 @@ export class AutomationRunLaunchService {
             quotaFallbackSchema.parse(JSON.parse(automation.quota_fallback))
           )
           ? automation.quota_fallback
-          : null
+          : null,
+        launch.quotaContext ?? null
       );
       if (!claimed) {
         throw new Error("Automation run was recovered before launch claimed its session");

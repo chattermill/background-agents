@@ -168,7 +168,7 @@ const RETRY_ALLOWED_SQL = `EXISTS (
   WHERE a.id = automation_runs.automation_id AND a.enabled = 1 AND a.deleted_at IS NULL
     AND ((automation_runs.quota_session_id IS NULL AND automation_runs.attempt <= a.max_retries)
       OR (automation_runs.quota_session_id IS NOT NULL AND automation_runs.quota_fallback = a.quota_fallback))
-    AND (a.schedule_once_at IS NULL OR a.schedule_once_at = automation_runs.scheduled_at))`;
+    AND (automation_runs.quota_context IS NOT NULL OR a.schedule_once_at IS NULL OR a.schedule_once_at = automation_runs.scheduled_at))`;
 
 /** A run the orphan sweep may fail; binds the creation cutoff. */
 const ORPHANED_STARTING_RUN_PREDICATE = "status = 'starting' AND created_at < ?";
@@ -234,6 +234,7 @@ export interface AutomationRunRow {
   retry_at?: number | null;
   quota_fallback?: string | null;
   quota_session_id?: string | null;
+  quota_context?: string | null;
 }
 
 export interface ContinuableRunRow extends AutomationRunRow {
@@ -1255,16 +1256,24 @@ export class AutomationStore {
     sessionId: string,
     startedAt: number,
     executionDeadlineAt: number,
-    quotaFallback: string | null = null
+    quotaFallback: string | null = null,
+    quotaContext: string | null = null
   ): Promise<boolean> {
     const result = await this.db
       .prepare(
         `UPDATE automation_runs
          SET status = 'running', session_id = ?, started_at = ?, execution_deadline_at = ?,
-             first_prompt_pending = 1, quota_fallback = ?
+             first_prompt_pending = 1, quota_fallback = ?, quota_context = ?
          WHERE id = ? AND status = 'starting'`
       )
-      .bind(sessionId, startedAt, executionDeadlineAt, quotaFallback, id)
+      .bind(
+        sessionId,
+        startedAt,
+        executionDeadlineAt,
+        quotaFallback,
+        quotaFallback ? quotaContext : null,
+        id
+      )
       .run();
     return (result.meta?.changes ?? 0) > 0;
   }
@@ -1381,7 +1390,7 @@ export class AutomationStore {
 
   // --- Launch retries ---
 
-  /** Only scheduled firings can be re-admitted under the owner's authority. Keep the original
+  /** Require a saved context for non-scheduled firings. Keep the original
    * session for history and as the durable one-use guard, independent of launch retries. */
   async queueQuotaFallback(
     id: string,
@@ -1396,10 +1405,10 @@ export class AutomationStore {
            session_id = NULL, started_at = NULL, execution_deadline_at = NULL, first_prompt_pending = 0
        WHERE id = ? AND session_id = ? AND status = 'running' AND quota_session_id IS NULL
          AND EXISTS (SELECT 1 FROM automation_invocations i
-                     WHERE i.id = automation_runs.invocation_id AND i.source = 'schedule')
+                     WHERE i.id = automation_runs.invocation_id AND (i.source = 'schedule' OR automation_runs.quota_context IS NOT NULL))
          AND EXISTS (SELECT 1 FROM automations a WHERE a.id = automation_runs.automation_id
                      AND a.enabled = 1 AND a.deleted_at IS NULL AND a.quota_fallback = automation_runs.quota_fallback
-                     AND (a.schedule_once_at IS NULL OR a.schedule_once_at = automation_runs.scheduled_at))`
+                     AND (automation_runs.quota_context IS NOT NULL OR a.schedule_once_at IS NULL OR a.schedule_once_at = automation_runs.scheduled_at))`
       )
       .bind(reason, now, id, sessionId)
       .run();

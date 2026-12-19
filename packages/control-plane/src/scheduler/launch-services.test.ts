@@ -157,6 +157,7 @@ describe("AutomationRunLaunchService", () => {
       "session-1",
       1_000,
       11_000,
+      null,
       null
     );
     expect(deps.sessions.create).toHaveBeenCalledWith(

@@ -1,3 +1,4 @@
+import { normalizeWebhookEvent } from "@open-inspect/shared/triggers";
 import { TEST_MODELS } from "@open-inspect/shared/models";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:test";
@@ -101,7 +102,7 @@ describe.each(["recurring", "one-shot"] as const)("%s scheduled launch retries",
     vi.restoreAllMocks();
   });
 
-  async function startSubscriptionRun() {
+  async function startSubscriptionRun(source: "schedule" | "manual" | "event" = "schedule") {
     const session = sessionStub();
     session.behavior.initOk = true;
     const accounts = new ModelProviderAccountStore(env.DB);
@@ -116,6 +117,10 @@ describe.each(["recurring", "one-shot"] as const)("%s scheduled launch retries",
       harness: "claude",
       model: "anthropic/claude-sonnet-5-5",
       max_retries: 0,
+      ...(source !== "schedule" ? { next_run_at: null } : {}),
+      ...(source === "event"
+        ? { trigger_type: "webhook" as const, schedule_cron: null, schedule_once_at: null }
+        : {}),
       quota_fallback: JSON.stringify({
         harness: "opencode",
         model: "xai/grok-4.7",
@@ -129,7 +134,18 @@ describe.each(["recurring", "one-shot"] as const)("%s scheduled launch retries",
         Date.now()
       )
     );
-    await session.scheduler().tick();
+    if (source === "manual") await session.scheduler().trigger(AUTOMATION_ID, asPerson("user-1"));
+    else if (source === "event")
+      await session
+        .scheduler()
+        .event(
+          normalizeWebhookEvent(
+            AUTOMATION_ID,
+            { probe: "event-specific-value" },
+            { idempotencyKey: "test" }
+          )
+        );
+    else await session.scheduler().tick();
     const run = await onlyRun();
     expect(run).toMatchObject({ status: "running", session_id: expect.any(String) });
     const failure = {
@@ -142,6 +158,32 @@ describe.each(["recurring", "one-shot"] as const)("%s scheduled launch retries",
     };
     return { session, failure, accounts, backup };
   }
+
+  it.each(["manual", "event"] as const)(
+    "replays the %s invocation with its original prompt",
+    async (source) => {
+      const { session, failure } = await startSubscriptionRun(source);
+      const context = JSON.parse((await onlyRun()).quota_context!);
+      expect(context).toMatchObject({ source, userId: "user-1" });
+      if (source === "event") expect(context.instructions).toContain("event-specific-value");
+      await session.scheduler().runComplete(failure);
+      await session.scheduler().tick();
+      expect(await onlyRun()).toMatchObject({ status: "running", attempt: 2, quota_context: null });
+      expect(session.calls("/internal/prompt")).toHaveLength(2);
+    }
+  );
+
+  it("rechecks the manual permission ceiling before fallback", async () => {
+    const { session, failure } = await startSubscriptionRun("manual");
+    const context = JSON.parse((await onlyRun()).quota_context!);
+    await env.DB.prepare("UPDATE automation_runs SET quota_context = ? WHERE id = ?")
+      .bind(JSON.stringify({ ...context, permissionCeiling: [] }), failure.runId)
+      .run();
+    await session.scheduler().runComplete(failure);
+    await session.scheduler().tick();
+    expect((await onlyRun()).status).toBe("unauthorized");
+    expect(session.calls("/internal/prompt")).toHaveLength(1);
+  });
 
   it.each([true, false])(
     "tries one new subscription session and accounts only its outcome (success %s)",

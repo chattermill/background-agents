@@ -254,8 +254,6 @@ async function handleCreateAutomation(
 
   const isSchedule = triggerType === "schedule";
 
-  if (body.quotaFallback && !isSchedule)
-    return error("quotaFallback requires a schedule trigger", 400);
   if (body.maxRetries && !isSchedule) return error(MAX_RETRIES_SCHEDULE_ONLY_ERROR, 400);
   if (
     exceedsSerializedConcurrency(body.maxConcurrentRuns) &&
@@ -566,8 +564,6 @@ async function handleUpdateAutomation(
   if (body.triggerConfig !== undefined && existingTriggerType === "schedule") {
     return error("Cannot set triggerConfig on schedule automations", 400);
   }
-  if (body.quotaFallback && existingTriggerType !== "schedule")
-    return error("quotaFallback requires a schedule trigger", 400);
   if (body.maxRetries && existingTriggerType !== "schedule") {
     return error(MAX_RETRIES_SCHEDULE_ONLY_ERROR, 400);
   }

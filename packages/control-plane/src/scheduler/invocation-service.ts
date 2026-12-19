@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { permissionIdSchema } from "@open-inspect/shared/rbac";
 import { quotaFallbackSchema } from "@open-inspect/shared/types/provider-accounts";
 import type * as Crypto from "../auth/crypto";
 import { type AutomationInvocationSource } from "@open-inspect/shared/types/automations";
@@ -38,6 +40,13 @@ import type { AutomationRunLaunchService } from "./run-launch-service";
 import type { AutomationFailureService } from "./failure-service";
 import { AutomationExecutionUnauthorizedError } from "./contracts";
 import type { StartInvocationResult } from "./invocation-outcome";
+
+const quotaContextSchema = z.object({
+  source: z.enum(["manual", "event"]),
+  userId: z.string().min(1),
+  permissionCeiling: z.array(permissionIdSchema).optional(),
+  instructions: z.string(),
+});
 
 export interface StartInvocationParams {
   automation: AutomationRow;
@@ -429,6 +438,16 @@ export class AutomationInvocationService {
     }
 
     const launch: RunLaunch = {
+      // Never serialize SCM enrichment or credentials. Re-resolve them on the retry.
+      quotaContext:
+        source !== "schedule" && automation.quota_fallback
+          ? JSON.stringify({
+              source,
+              userId: executionPrincipal.platformUserId,
+              permissionCeiling: executionPrincipal.permissionCeiling,
+              instructions: instructionsOverride ?? automation.instructions,
+            })
+          : undefined,
       executionPrincipal,
       authorization,
       providerAuthSnapshot,
@@ -673,13 +692,28 @@ export class AutomationInvocationService {
     const automation = fallback
       ? { ...owner, harness: fallback.harness, model: fallback.model, reasoning_effort: null }
       : owner;
-    const executionPrincipal = ownerExecutionPrincipal(automation);
+    const context =
+      fallback && run.quota_context
+        ? quotaContextSchema.parse(JSON.parse(run.quota_context))
+        : undefined;
+    const executionPrincipal: ExecutionPrincipal | null =
+      context?.source === "manual"
+        ? {
+            platformUserId: context.userId,
+            participantUserId: context.userId,
+            scmEnrichment: null,
+            permissionCeiling: context.permissionCeiling,
+          }
+        : ownerExecutionPrincipal(automation);
+    if (context && context.userId !== executionPrincipal?.platformUserId)
+      throw new AutomationExecutionUnauthorizedError();
     if (!executionPrincipal) throw new AutomationExecutionUnauthorizedError();
     const authorization: AutomationExecutionAuthorizationRequest = {
       automationId: automation.id,
       executionUserId: executionPrincipal.platformUserId,
       requiresRepositoryUse: run.repo_owner !== null,
       requiresEnvironmentUse: run.environment_id !== null,
+      permissionCeiling: executionPrincipal.permissionCeiling,
     };
     const team =
       automation.owner_team_id === null
@@ -714,6 +748,7 @@ export class AutomationInvocationService {
         providerAuthSnapshot: await this.deps.admission.resolveProviderAuth(automation, fallback),
         targets,
         launchError,
+        instructionsOverride: context?.instructions,
         retryable: !fallback,
       },
     };

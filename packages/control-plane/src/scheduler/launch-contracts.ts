@@ -31,6 +31,7 @@ export type ProviderAuthSnapshot =
 
 /** What a run's launch uses, settled when its firing (or retry) was admitted. */
 export interface RunLaunch {
+  quotaContext?: string;
   executionPrincipal: ExecutionPrincipal;
   authorization: AutomationExecutionAuthorizationRequest;
   providerAuthSnapshot: ProviderAuthSnapshot;
