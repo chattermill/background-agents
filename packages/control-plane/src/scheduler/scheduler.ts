@@ -291,7 +291,7 @@ export class Scheduler {
       run.quota_fallback &&
       !run.quota_session_id &&
       subscriptionExhausted(body.error) &&
-      (await store.queueQuotaFallback(body.runId, body.sessionId, body.error, now))
+      (await store.queueQuotaFallback(body.runId, body.sessionId, body.messageId, body.error, now))
     ) {
       this.deps.log.info("Queued automation subscription fallback", {
         event: "scheduler.quota_fallback",

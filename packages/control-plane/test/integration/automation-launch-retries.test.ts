@@ -7,6 +7,8 @@ import { AutomationModelProviderAuthStore } from "../../src/db/automation-model-
 import { AutomationStore, type AutomationRow } from "../../src/db/automation-store";
 import { ModelPreferencesStore } from "../../src/db/model-preferences";
 import { ModelProviderAccountStore } from "../../src/db/model-provider-accounts";
+import { AutomationCommitStatusService } from "../../src/scheduler/commit-status-service";
+import { AutomationSlackService } from "../../src/scheduler/slack-service";
 import { createScheduler } from "../../src/scheduler/factory";
 import { createCloudflareEnv } from "../../src/cloudflare/platform";
 import { cleanD1Tables } from "./cleanup";
@@ -221,6 +223,53 @@ describe.each(["recurring", "one-shot"] as const)("%s scheduled launch retries",
       expect((await onlyRun()).status).toBe(success ? "completed" : "failed");
       expect((await store().getById(AUTOMATION_ID))!.consecutive_failures).toBe(success ? 0 : 1);
       expect(session.calls("/internal/prompt")).toHaveLength(2);
+    }
+  );
+
+  it.each(["withdrawn", "archived", "denied", "launch"])(
+    "closes the original event exactly once when fallback cannot start (%s)",
+    async (scenario) => {
+      const { session, failure, accounts, backup } = await startSubscriptionRun("event");
+      const publish = vi
+        .spyOn(AutomationCommitStatusService.prototype, "publish")
+        .mockResolvedValue(null);
+      const notify = vi
+        .spyOn(AutomationSlackService.prototype, "notifyCompletion")
+        .mockResolvedValue(undefined);
+      const metadata = JSON.stringify({ commitStatus: { context: "checks" } });
+      await env.DB.prepare("UPDATE automation_invocations SET trigger_metadata=? WHERE id=?")
+        .bind(metadata, (await onlyRun()).invocation_id)
+        .run();
+      await session.scheduler().runComplete(failure);
+      expect(publish).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+      if (scenario === "withdrawn")
+        await env.DB.prepare("UPDATE automations SET quota_fallback=NULL WHERE id=?")
+          .bind(AUTOMATION_ID)
+          .run();
+      if (scenario === "archived") await accounts.archive(backup, null);
+      if (scenario === "denied")
+        await env.DB.prepare(
+          "UPDATE automation_runs SET quota_context=json_set(quota_context, '$.userId', 'other') WHERE id=?"
+        )
+          .bind(failure.runId)
+          .run();
+      if (scenario === "launch") session.behavior.initOk = false;
+      await Promise.all([session.scheduler().tick(), session.scheduler().tick()]);
+      await session.scheduler().runComplete(failure);
+      expect((await onlyRun()).status).toBe(scenario === "denied" ? "unauthorized" : "failed");
+      expect(publish).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ status: "failed", session_id: failure.sessionId }),
+        metadata
+      );
+      expect(notify).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: failure.runId }),
+        expect.objectContaining({
+          sessionId: failure.sessionId,
+          messageId: failure.messageId,
+          success: false,
+        })
+      );
     }
   );
 

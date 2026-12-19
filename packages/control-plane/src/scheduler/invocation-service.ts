@@ -36,6 +36,8 @@ import {
   MAX_RELAUNCHES_PER_TICK,
   forEachConcurrently,
 } from "./launch-policy";
+import type { AutomationCommitStatusService } from "./commit-status-service";
+import type { AutomationSlackService } from "./slack-service";
 import type { AutomationRunLaunchService } from "./run-launch-service";
 import type { AutomationFailureService } from "./failure-service";
 import { AutomationExecutionUnauthorizedError } from "./contracts";
@@ -46,6 +48,7 @@ const quotaContextSchema = z.object({
   userId: z.string().min(1),
   permissionCeiling: z.array(permissionIdSchema).optional(),
   instructions: z.string(),
+  messageId: z.string().optional(),
 });
 
 export interface StartInvocationParams {
@@ -106,6 +109,7 @@ export interface AutomationInvocationServiceDeps {
     | "failWithdrawnRetry"
     | "getById"
     | "getRetriesToSettle"
+    | "getInvocationById"
     | "getActiveRunForKey"
     | "getEnvironmentsForAutomation"
     | "getInvocationIdByTriggerKey"
@@ -123,6 +127,8 @@ export interface AutomationInvocationServiceDeps {
   admission: LaunchAdmissionOperations;
   attribution: Pick<AutomationAttributionService, "resolve">;
   launcher: Pick<AutomationRunLaunchService, "launch" | "recordFailure">;
+  commitStatus: Pick<AutomationCommitStatusService, "publish">;
+  slack: Pick<AutomationSlackService, "notifyCompletion">;
   failures: Pick<AutomationFailureService, "applyInvocationOutcome">;
   /**
    * Best-effort cancel of a superseded run's session; resolves false when the session could not
@@ -615,6 +621,7 @@ export class AutomationInvocationService {
         if (await this.relaunch(run)) {
           relaunched++;
         } else if (await store.failWithdrawnRetry(run.id, this.deps.clock.now())) {
+          await this.notifyFailedFallback(run);
           // Paused, deleted, or its retry limit lowered while it waited: its last failure stands.
           await this.deps.failures.applyInvocationOutcome(run.automation_id, run.invocation_id);
         }
@@ -661,7 +668,8 @@ export class AutomationInvocationService {
     } else {
       await this.deps.launcher.recordFailure(claimed, admissionError, !claimed.quota_session_id);
     }
-    if (claimed.status === "running" || claimed.status === "retrying") return true;
+    if (claimed.status !== "failed" && claimed.status !== "unauthorized") return true;
+    await this.notifyFailedFallback(claimed);
     try {
       await this.deps.failures.applyInvocationOutcome(claimed.automation_id, claimed.invocation_id);
     } catch (e) {
@@ -673,6 +681,41 @@ export class AutomationInvocationService {
       });
     }
     return true;
+  }
+
+  // An event already posted a pending check or reaction for the first session.
+  // A withdrawn or failed launch has no second completion callback to close it.
+  private async notifyFailedFallback(run: AutomationRunRow): Promise<void> {
+    if (!run.quota_session_id || !run.quota_context) return;
+    try {
+      const context = quotaContextSchema.parse(JSON.parse(run.quota_context));
+      if (context.source !== "event" || !context.messageId) return;
+      const invocation = await this.deps.store.getInvocationById(run.invocation_id);
+      // Authorization denial is still a failed check for work that already ran.
+      // Keep internal admission errors out of public status descriptions and replies.
+      const error = "Subscription limit reached and the fallback could not start";
+      const terminal = {
+        ...run,
+        status: "failed" as const,
+        session_id: run.quota_session_id,
+        failure_reason: error,
+      };
+      await this.deps.commitStatus.publish(terminal, invocation?.trigger_metadata);
+      await this.deps.slack.notifyCompletion(terminal, {
+        automationId: run.automation_id,
+        runId: run.id,
+        sessionId: run.quota_session_id,
+        messageId: context.messageId,
+        success: false,
+        error,
+      });
+    } catch (error) {
+      this.deps.log.error("Failed to publish subscription fallback failure", {
+        event: "scheduler.quota_fallback_notify_failed",
+        run_id: run.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /**

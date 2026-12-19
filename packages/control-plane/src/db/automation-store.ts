@@ -1395,6 +1395,7 @@ export class AutomationStore {
   async queueQuotaFallback(
     id: string,
     sessionId: string,
+    messageId: string,
     reason: string,
     now: number
   ): Promise<boolean> {
@@ -1402,6 +1403,7 @@ export class AutomationStore {
       .prepare(
         `UPDATE automation_runs
        SET status = 'retrying', failure_reason = ?, retry_at = ?, quota_session_id = session_id,
+           quota_context = json_set(quota_context, '$.messageId', ?),
            session_id = NULL, started_at = NULL, execution_deadline_at = NULL, first_prompt_pending = 0
        WHERE id = ? AND session_id = ? AND status = 'running' AND quota_session_id IS NULL
          AND EXISTS (SELECT 1 FROM automation_invocations i
@@ -1410,7 +1412,7 @@ export class AutomationStore {
                      AND a.enabled = 1 AND a.deleted_at IS NULL AND a.quota_fallback = automation_runs.quota_fallback
                      AND (automation_runs.quota_context IS NOT NULL OR a.schedule_once_at IS NULL OR a.schedule_once_at = automation_runs.scheduled_at))`
       )
-      .bind(reason, now, id, sessionId)
+      .bind(reason, now, messageId, id, sessionId)
       .run();
     return (result.meta?.changes ?? 0) > 0;
   }

@@ -297,6 +297,14 @@ describe("AutomationRunLaunchService", () => {
     expect(child.status).toBe("failed");
   });
 
+  it("does not report a fallback failure when another writer won completion", async () => {
+    const { deps, service, child } = launcherHarness();
+    child.quota_session_id = "primary";
+    deps.store.updateRun.mockResolvedValue(false);
+    await service.recordFailure(child, new Error("ambiguous enqueue"), false, "backup");
+    expect(child.status).toBe("starting");
+  });
+
   it("records revoked authority as unauthorized without retrying", async () => {
     const { deps, service, child, input } = launcherHarness();
     deps.sessions.create.mockRejectedValue(

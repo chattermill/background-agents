@@ -152,11 +152,20 @@ export function createScheduler(
   });
   const attribution = new AutomationAttributionService({ users, scmProvider, db, env, log });
   const failures = new AutomationFailureService(store, log);
+  let commitStatusProvider: ReturnType<typeof createSourceControlProviderFromEnv> | undefined;
+  const commitStatus = new AutomationCommitStatusService({
+    provider: () => (commitStatusProvider ??= createSourceControlProviderFromEnv(env)),
+    store,
+    webAppUrl: env.WEB_APP_URL,
+    log,
+  });
   const invocations = new AutomationInvocationService({
     store,
     teams,
     admission,
     launcher,
+    commitStatus,
+    slack,
     failures,
     attribution,
     isAuthorized: (request) => isAutomationExecutionAuthorized(db, request),
@@ -165,13 +174,6 @@ export function createScheduler(
       cancelSupersededSession(env, sessionId, `automation:${automationId}`),
     clock: Date,
     crypto: schedulerCrypto,
-    log,
-  });
-  let commitStatusProvider: ReturnType<typeof createSourceControlProviderFromEnv> | undefined;
-  const commitStatus = new AutomationCommitStatusService({
-    provider: () => (commitStatusProvider ??= createSourceControlProviderFromEnv(env)),
-    store,
-    webAppUrl: env.WEB_APP_URL,
     log,
   });
   const recovery = new AutomationRecoveryService({

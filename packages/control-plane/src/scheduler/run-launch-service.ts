@@ -219,8 +219,12 @@ export class AutomationRunLaunchService {
       } else {
         const fields = { ...outcome, completed_at: failedAt };
         // An ambiguous enqueue error can arrive after a fast quota callback and relaunch.
-        if (promptedSessionId) await this.deps.store.updateRun(child.id, fields, promptedSessionId);
-        else await this.deps.store.updateRun(child.id, fields);
+        const won = promptedSessionId
+          ? await this.deps.store.updateRun(child.id, fields, promptedSessionId)
+          : await this.deps.store.updateRun(child.id, fields);
+        // Only the terminal writer may publish a failed fallback. A callback
+        // or superseding event can have settled this run during enqueue.
+        if (child.quota_session_id && !won) return;
       }
     } catch (updateError) {
       this.deps.log.error("Failed to record launch failure", {
@@ -230,6 +234,7 @@ export class AutomationRunLaunchService {
         original_reason: message,
         error: updateError instanceof Error ? updateError.message : String(updateError),
       });
+      if (child.quota_session_id) return;
     }
     Object.assign(child, outcome);
   }

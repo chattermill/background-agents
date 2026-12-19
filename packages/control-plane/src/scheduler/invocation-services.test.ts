@@ -143,6 +143,7 @@ function invocationHarness() {
   const deps = {
     store: {
       getById: vi.fn().mockResolvedValue(automation),
+      getInvocationById: vi.fn().mockResolvedValue(null),
       getRetriesToSettle: vi.fn().mockResolvedValue([run()]),
       claimRetry: vi
         .fn<AutomationInvocationServiceDeps["store"]["claimRetry"]>()
@@ -184,6 +185,8 @@ function invocationHarness() {
           child.status = "unauthorized";
         }),
     },
+    slack: { notifyCompletion: vi.fn().mockResolvedValue(undefined) },
+    commitStatus: { publish: vi.fn().mockResolvedValue(null) },
     failures: { applyInvocationOutcome: vi.fn().mockResolvedValue(undefined) },
     cancelSession: vi
       .fn<AutomationInvocationServiceDeps["cancelSession"]>()
