@@ -1,5 +1,6 @@
 import type { SandboxEvent } from "@open-inspect/shared/types/sandbox-events";
 import { subscriptionExhausted } from "../../model-provider-accounts/quota-fallback";
+import type { PreparedQuotaRetry } from "../quota-retry";
 import type { Logger } from "../../logger";
 import type { BackgroundTasks } from "../../platform-ports";
 import type { CallbackNotificationService } from "../callback-notification-service";
@@ -45,7 +46,7 @@ export class SandboxExecutionEventHandler {
     private readonly transaction: <T>(closure: () => T) => T,
     private readonly offerFallbackTitle: (title: string) => void,
     private readonly disableManagedMcp: () => void = () => {},
-    private readonly prepareRetry?: (messageId: string) => Promise<(() => void) | undefined>
+    private readonly prepareRetry?: (messageId: string) => Promise<PreparedQuotaRetry | undefined>
   ) {}
 
   /**
@@ -82,7 +83,7 @@ export class SandboxExecutionEventHandler {
     event: Extract<SandboxEvent, { type: "execution_complete" }>,
     context: SandboxEventContext
   ): Promise<void> {
-    let retry: (() => void) | undefined;
+    let retry: PreparedQuotaRetry | undefined;
     if (
       this.prepareRetry &&
       context.processingMessage?.id === event.messageId &&
@@ -98,19 +99,31 @@ export class SandboxExecutionEventHandler {
     }
     // Release the processing/stop fence and settle final cost in one commit.
     // No queue invocation may see a finished turn with its budget still stale.
-    const { completion, budgetTransition } = this.transaction(() => {
-      if (event.managedMcpReady === false) this.disableManagedMcp();
-      const completion =
-        context.processingMessage?.id === event.messageId
-          ? this.messageRepository.recordMessageCompletion(event, context.now, "processing")
-          : null;
-      if (completion) retry?.();
-      if (!completion) this.messageRepository.clearMessageAwaitingStopConfirmation(event.messageId);
-      return {
-        completion,
-        budgetTransition: this.budget.observeExecutionCost(event, context.now),
-      };
-    });
+    const commit = () =>
+      this.transaction(() => {
+        if (event.managedMcpReady === false) this.disableManagedMcp();
+        const completion =
+          context.processingMessage?.id === event.messageId
+            ? this.messageRepository.recordMessageCompletion(event, context.now, "processing")
+            : null;
+        if (!completion)
+          this.messageRepository.clearMessageAwaitingStopConfirmation(event.messageId);
+        const budgetTransition = this.budget.observeExecutionCost(event, context.now);
+        const queued = completion && retry?.enqueue();
+        return { completion, budgetTransition, queued };
+      });
+    // A stop can win while D1 is switching credentials. Restore the original
+    // pins if the continuation loses its processing slot or the commit fails.
+    let settled: ReturnType<typeof commit> | undefined;
+    try {
+      settled = commit();
+    } finally {
+      if (retry && !settled?.queued) {
+        await retry.rollback();
+        retry = undefined;
+      }
+    }
+    const { completion, budgetTransition } = settled;
     await this.budget.deliverTransition(budgetTransition);
     if (completion) {
       await this.projectTerminalMessage(
