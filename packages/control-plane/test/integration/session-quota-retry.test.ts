@@ -1,0 +1,114 @@
+import { env } from "cloudflare:test";
+import { beforeEach, expect, it, vi } from "vitest";
+import { ModelPreferencesStore } from "../../src/db/model-preferences";
+import { ModelProviderAccountStore } from "../../src/db/model-provider-accounts";
+import { SessionIndexStore } from "../../src/db/session-index";
+import { cleanD1Tables } from "./cleanup";
+import { componentsOf, runInSessionDO } from "./session-do-access";
+import { initNamedSession, queryDO, seedMessage, waitForSandboxStatus } from "./helpers";
+
+const primary = "a".repeat(32);
+const backup = "b".repeat(32);
+const fallback = { harness: "opencode", model: "xai/grok-4.7", accountId: backup } as const;
+let id: string;
+
+beforeEach(async () => {
+  await cleanD1Tables();
+  id = crypto.randomUUID();
+});
+
+async function setup() {
+  const accounts = new ModelProviderAccountStore(env.DB);
+  await accounts.create({ id: primary, provider: "anthropic", displayName: "Primary" });
+  await accounts.create({ id: backup, provider: "xai", displayName: "Backup" });
+  await new ModelPreferencesStore(env.DB).applyChanges([
+    { modelId: fallback.model, enabled: true },
+  ]);
+  const { stub } = await initNamedSession(id, {
+    harness: "claude",
+    model: "anthropic/claude-sonnet-5-5",
+    providerAuth: [
+      {
+        provider: "anthropic",
+        authMode: "provider_account",
+        providerAccountId: primary,
+        selectionSource: "explicit",
+      },
+    ],
+  });
+  await waitForSandboxStatus(stub, "failed");
+  await env.DB.prepare("UPDATE sessions SET quota_fallback=? WHERE id=?")
+    .bind(JSON.stringify(fallback), id)
+    .run();
+  const [author] = await queryDO<{ id: string }>(stub, "SELECT id FROM participants LIMIT 1");
+  await seedMessage(stub, {
+    id: "original",
+    authorId: author!.id,
+    content: "Finish the task",
+    source: "web",
+    status: "processing",
+    createdAt: Date.now(),
+  });
+  await queryDO(
+    stub,
+    "INSERT INTO events (id,type,data,message_id,created_at,timeline_sequence) VALUES ('history','token',?,'previous',1,1)",
+    JSON.stringify({ content: "Earlier reply" })
+  );
+  return { stub, accounts };
+}
+
+const event = {
+  type: "execution_complete" as const,
+  messageId: "original",
+  success: false,
+  error: "Anthropic subscription limit reached (five_hour). 429",
+  sandboxId: "sandbox",
+  timestamp: Date.now() / 1000,
+};
+
+it.each(["saved", "missing", "revoked", "unrelated"])(
+  "switches only on eligible quota failure with a saved workspace (%s)",
+  async (scenario) => {
+    const { stub, accounts } = await setup();
+    if (scenario === "revoked") await accounts.archive(backup, null);
+    const calls = await runInSessionDO(stub, async (instance) => {
+      const { lifecycleManager, messageQueue, sandboxEventProcessor } = componentsOf(instance);
+      const checkpoint = vi.fn(async () => scenario === "saved");
+      lifecycleManager.checkpointForFallback = checkpoint;
+      messageQueue.processMessageQueue = vi.fn(async () => {});
+      const failure =
+        scenario === "unrelated" ? { ...event, error: "429 Too Many Requests" } : event;
+      await Promise.all([
+        sandboxEventProcessor.processSandboxEvent(failure),
+        sandboxEventProcessor.processSandboxEvent(failure),
+      ]);
+      return checkpoint.mock.calls.length;
+    });
+    expect(calls).toBe(["saved", "missing"].includes(scenario) ? 1 : 0);
+    const queued = await queryDO<{ id: string; content: string }>(
+      stub,
+      "SELECT id,content FROM messages WHERE status='pending'"
+    );
+    const index = new SessionIndexStore(env.DB);
+    if (scenario !== "saved") {
+      expect(queued).toHaveLength(0);
+      expect(await index.getProviderAuth(id)).toMatchObject([{ providerAccountId: primary }]);
+      return;
+    }
+    expect(queued).toHaveLength(1);
+    expect(queued[0]!.content).toContain("Earlier reply");
+    expect(queued[0]!.content).toContain("Finish the task");
+    expect(await index.getProviderAuth(id)).toMatchObject([{ providerAccountId: backup }]);
+    expect(await queryDO(stub, "SELECT harness,model FROM session")).toMatchObject([
+      { harness: fallback.harness, model: fallback.model },
+    ]);
+    await queryDO(stub, "UPDATE messages SET status='processing' WHERE id=?", queued[0]!.id);
+    await runInSessionDO(stub, async (instance) => {
+      await componentsOf(instance).sandboxEventProcessor.processSandboxEvent({
+        ...event,
+        messageId: queued[0]!.id,
+      });
+    });
+    expect(await queryDO(stub, "SELECT id FROM messages WHERE status='pending'")).toHaveLength(0);
+  }
+);

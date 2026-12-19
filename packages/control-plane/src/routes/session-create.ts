@@ -41,6 +41,10 @@ import { resolveManagedSkills, SkillResolutionError } from "../session/skill-res
 import { resolvedPin } from "../session/pinned";
 import { createSessionMemorySelector } from "../memory/session-memory-selector-factory";
 import type { Env } from "../types";
+import {
+  eligibleFallback,
+  resolveQuotaFallbackAuth,
+} from "../model-provider-accounts/quota-fallback";
 import { resolveSessionProviderAuth } from "../session/provider-account-resolution";
 import { ProviderAccountSelectionPolicyError } from "../model-provider-accounts/selection-policy";
 import {
@@ -142,7 +146,10 @@ export async function handleCreateSession(
 
   // A token's session resolves provider auth as unattended (below) from the provider's default;
   // an explicit selection is resolved first, so it would let a token bind any account instead.
-  if (ctx.principal?.kind === "personal-access-token" && body.providerSelections !== undefined) {
+  if (
+    ctx.principal?.kind === "personal-access-token" &&
+    (body.providerSelections !== undefined || body.quotaFallback !== undefined)
+  ) {
     return error("Provider selections are not accepted from personal access tokens", 400);
   }
 
@@ -375,6 +382,9 @@ export async function handleCreateSession(
       );
     }
   }
+  if (body.quotaFallback && spawnSource && spawnSource !== "user")
+    return error("Only interactive sessions accept a fallback override", 400);
+  const quotaFallback = body.quotaFallback;
   let providerAuth;
   try {
     // An integration's pins were checked above; the request's own are checked here.
@@ -394,6 +404,11 @@ export async function handleCreateSession(
         (spawnSource !== undefined && spawnSource !== "user"),
       harness,
     });
+    if (quotaFallback) {
+      if (!eligibleFallback(model, providerAuth, quotaFallback))
+        return error("Select two different subscriptions to enable fallback", 400);
+      await resolveQuotaFallbackAuth(ctx.db, quotaFallback, false);
+    }
   } catch (e) {
     if (e instanceof ProviderAccountSelectionPolicyError) return error(e.message, e.status);
     throw e;
@@ -459,6 +474,7 @@ export async function handleCreateSession(
     githubReview: spawnSource === "github-bot" && body.githubReview === true,
     managedSkills: resolvedPin(managedSkillsManifest),
     providerAuth,
+    quotaFallback,
   };
 
   try {

@@ -1523,9 +1523,40 @@ export class SandboxLifecycleManager
     }
   }
 
-  /**
-   * Trigger a filesystem snapshot of the sandbox.
-   */
+  /** A harness switch needs a fresh filesystem checkpoint and a fenced old bridge.
+   * Never fall back to a clean checkout or an earlier turn's snapshot. */
+  async checkpointForFallback(provider: string): Promise<boolean> {
+    const row = this.storage.getSandbox();
+    if (
+      !row?.modal_object_id ||
+      !row.runtime_version ||
+      row.status !== "ready" ||
+      !this.provider.takeSnapshot ||
+      !this.provider.restoreFromSnapshot ||
+      this.provider.capabilities.snapshotRequiresShutdown ||
+      !this.canStopProviderSandbox() ||
+      !isSnapshotRuntimeCompatible(row.runtime_version, [provider]) ||
+      this.shutdown.isHolding()
+    )
+      return false;
+    const result = await this.shutdown.captureCheckpoint(
+      { sandboxId: row.modal_sandbox_id, createdAt: row.created_at },
+      "quota_fallback",
+      "stop_source"
+    );
+    if (
+      result.outcome !== "saved" ||
+      this.shutdown.isHolding() ||
+      this.storage.getSandbox()?.modal_sandbox_id !== row.modal_sandbox_id
+    )
+      return false;
+    if (!result.sourceStopped) await this.stopPriorProviderSandbox(true);
+    this.wsManager.detachSandboxWebSocket(1000, "Switching subscription");
+    this.storage.updateSandboxStatus("stopped");
+    this.broadcaster.broadcast({ type: "sandbox_status", status: "stopped" });
+    return true;
+  }
+
   async triggerSnapshot(reason: string): Promise<void> {
     if (this.shutdown.isHolding()) return;
     // Some providers require terminal shutdown before capturing an ordinary

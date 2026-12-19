@@ -6,7 +6,7 @@ import { artifactTypeSchema, type AgentResponse, type StoredFileArtifactType } f
 import { sessionRepositoriesInputSchema } from "./repositories";
 import type { EventResponse } from "./sandbox-events";
 import { MAX_WEB_PROMPT_CHARS, promptContentSchema } from "./prompts";
-import { modelProviderSelectionsSchema } from "./provider-accounts";
+import { modelProviderSelectionsSchema, quotaFallbackSchema } from "./provider-accounts";
 import { sessionVisibilitySchema } from "./teams";
 import {
   messageSourceSchema,
@@ -265,6 +265,7 @@ const createSessionRequestBaseSchema = z.object({
   includePersonalMemories: z.boolean().optional(),
   /** Explicit account/API-key choices. Omission resolves provider policy. */
   providerSelections: modelProviderSelectionsSchema.optional(),
+  quotaFallback: quotaFallbackSchema.optional(),
 });
 
 export const createSessionRequestSchema = createSessionRequestBaseSchema

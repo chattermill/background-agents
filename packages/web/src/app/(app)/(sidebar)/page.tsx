@@ -25,6 +25,7 @@ import { getHarnessLabel, type HarnessId } from "@open-inspect/shared/harnesses"
 import { useLaunchPreferences } from "@/hooks/use-launch-preferences";
 import { useFirstPromptLaunch } from "@/hooks/use-first-prompt-launch";
 import { firstPromptDelivery } from "@/lib/first-prompt-delivery";
+import { QuotaFallbackField } from "@/components/quota-fallback-field";
 import { useEnabledModels } from "@/hooks/use-enabled-models";
 import { useAttachmentDropZone } from "@/hooks/use-attachment-drop-zone";
 import {
@@ -52,6 +53,7 @@ import type { SessionTargetRequestFields } from "@/lib/session-target";
 import type { PromptSkillSuggestionSource } from "@/lib/prompt-skill-completion";
 import type {
   ModelProviderSelections,
+  QuotaFallback,
   ModelProviderAccount,
   ModelProviderAccountDefault,
   ProviderAuthSelection,
@@ -186,6 +188,7 @@ export default function Home() {
   const providerAccounts = useProviderAccounts();
   const sessionAttachments = useSessionAttachments();
   const models = useEnabledModels();
+  const [quotaFallback, setQuotaFallback] = useState<QuotaFallback | null>(null);
   const { providers: modelProviders } = useModelProviders();
   // Credentials are unknown (nothing is hidden) until both the statuses and accounts have loaded.
   const credentialsKnown = !providerAccounts.loading;
@@ -230,7 +233,15 @@ export default function Home() {
     suggestions: skillSuggestions,
   } = currentSkillPreviewTarget ? anticipatedSkillPreview : UNRESOLVED_SKILL_PREVIEW;
 
-  const launchContextReady = canCreateSession && teamCreationReady && preferences.providerReady;
+  const primaryProvider = getSubscriptionProviderForModel(selectedModel);
+  const primaryAccount = primaryProvider
+    ? (providerSelections[primaryProvider]?.accountId ??
+      providerAccounts.defaults.find((item) => item.provider === primaryProvider)
+        ?.providerAccountId)
+    : undefined;
+  const duplicateAccount = !!quotaFallback && quotaFallback.accountId === primaryAccount;
+  const launchContextReady =
+    !duplicateAccount && canCreateSession && teamCreationReady && preferences.providerReady;
   const warmRequest: WarmDraftSessionRequest | null =
     launchContextReady && session && preferences.ready && targetRequestFields
       ? {
@@ -240,6 +251,7 @@ export default function Home() {
           reasoningEffort,
           skillSelection,
           providerSelections,
+          quotaFallback: quotaFallback ?? undefined,
           teamId,
           visibility,
         }
@@ -304,6 +316,7 @@ export default function Home() {
   // while model preferences load, because submission ignores it until then. Submission
   // still guards loading and terminal failures, including keyboard shortcuts.
   const sendDisabled =
+    duplicateAccount ||
     (!prompt.trim() && !hasAttachments) ||
     launch.submitting ||
     sessionAttachments.isUploading ||
@@ -395,6 +408,19 @@ export default function Home() {
       skillPreview={skillPreview}
       skillPreviewLoading={skillPreviewLoading}
       skillSuggestions={skillSuggestions}
+      fallbackField={
+        providerAccounts.accounts.length > 1 || quotaFallback ? (
+          <QuotaFallbackField
+            description="On a subscription limit, switch this session once and retry the turn with recent conversation and saved workspace files. Earlier actions may repeat. Requires workspace snapshots."
+            models={models.enabledModelOptions}
+            accounts={providerAccounts.accounts}
+            value={quotaFallback}
+            disabled={launch.submitting}
+            duplicateAccount={duplicateAccount}
+            onChange={setQuotaFallback}
+          />
+        ) : null
+      }
       providerSelections={providerSelections}
       onProviderSelectionChange={preferences.handleProviderSelectionChange}
       providerAccounts={{
@@ -438,6 +464,7 @@ function HomeContent({
   skillPreviewLoading,
   skillSuggestions,
   providerSelections,
+  fallbackField,
   onProviderSelectionChange,
   providerAccounts,
 }: {
@@ -492,6 +519,7 @@ function HomeContent({
   skillPreviewLoading: boolean;
   skillSuggestions: PromptSkillSuggestionSource;
   providerSelections: ModelProviderSelections;
+  fallbackField?: React.ReactNode;
   onProviderSelectionChange: (
     provider: SubscriptionProviderId,
     selection: ProviderAuthSelection | undefined
@@ -713,6 +741,7 @@ function HomeContent({
                 </div>
               </div>
 
+              {fallbackField}
               <SessionAccessSelector
                 teamId={teamId}
                 teams={access.teams}

@@ -87,6 +87,20 @@ class TestStartupLifecycle:
 
 
 class TestSessionIdentity:
+    def test_fallback_ignores_primary_session_and_resumes_its_own(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("INSPECT_FALLBACK_SESSION", "1")
+        bridge = _bridge(ScriptedHarness(session_id=None))
+        assert bridge.session_id_file.name == "fallback-session-id"
+        bridge.session_id_file = tmp_path / bridge.session_id_file.name
+        bridge.legacy_session_id_file = tmp_path / "opencode-session-id"
+        bridge.legacy_session_id_file.write_text("old")
+        (tmp_path / "agent-session-id").write_text("primary")
+        assert bridge._read_persisted_session_id() is None
+        bridge.session_id_file.write_text("backup")
+        assert bridge._read_persisted_session_id() == "backup"
+
     @pytest.mark.asyncio
     async def test_invalid_persisted_id_does_not_create_a_session_at_startup(
         self, tmp_path: Path

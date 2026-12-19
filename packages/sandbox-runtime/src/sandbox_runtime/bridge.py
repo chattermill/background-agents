@@ -183,7 +183,13 @@ class AgentBridge:
         # name is still read so snapshots taken before the rename keep their
         # conversation history.
         state_dir = runtime_state_dir(tempfile.gettempdir())
-        self.session_id_file = state_dir / "agent-session-id"
+        # A restored workspace can contain another provider's conversation id.
+        # Keep the fallback conversation resumable in its own namespace.
+        self.session_id_file = state_dir / (
+            "fallback-session-id"
+            if os.getenv("INSPECT_FALLBACK_SESSION") == "1"
+            else "agent-session-id"
+        )
         self.legacy_session_id_file = state_dir / "opencode-session-id"
         self.repo_path = Path("/workspace")
         # Supervisor-written canonical repo manifest; push targeting resolves
@@ -1133,7 +1139,10 @@ class AgentBridge:
         await self.git_signing.refresh(user)
 
     def _read_persisted_session_id(self) -> str | None:
-        for path in (self.session_id_file, self.legacy_session_id_file):
+        paths = (self.session_id_file, self.legacy_session_id_file)
+        if self.session_id_file.name == "fallback-session-id":
+            paths = (self.session_id_file,)
+        for path in paths:
             if not path.exists():
                 continue
             persisted = path.read_text().strip()

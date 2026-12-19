@@ -46,6 +46,29 @@ function snapshotProvider(overrides: Partial<SandboxProvider> = {}): SandboxProv
 }
 
 describe("sandbox state retention", () => {
+  it("restores a subscription switch from the just-saved filesystem", async () => {
+    const stub = await servingSession();
+    await queryDO(stub, "UPDATE sandbox SET status='ready', runtime_version='v999-test'");
+    await runInSessionDO(stub, async (instance, state) => {
+      const restoreFromSnapshot = vi.fn<NonNullable<SandboxProvider["restoreFromSnapshot"]>>(
+        async () => ({
+          success: true,
+          sandboxId: "backup",
+          providerObjectId: "backup-source",
+          lifetime: { kind: "none", observedAtMs: Date.now() },
+        })
+      );
+      const provider = snapshotProvider({ restoreFromSnapshot });
+      const { manager } = realLifecycleHarness(instance, state, provider);
+      expect(await manager.checkpointForFallback("xai")).toBe(true);
+      expect(provider.stopSandbox).toHaveBeenCalledOnce();
+      await manager.spawnSandbox();
+      expect(restoreFromSnapshot).toHaveBeenCalledWith(
+        expect.objectContaining({ snapshotImageId: "rescued-filesystem" })
+      );
+      expect(provider.createSandbox).not.toHaveBeenCalled();
+    });
+  });
   it("reconstructs and delivers persisted rejected cleanup without releasing a durable shutdown hold", async () => {
     const stub = await servingSession();
     await runInSessionDO(stub, async (instance, durableState) => {

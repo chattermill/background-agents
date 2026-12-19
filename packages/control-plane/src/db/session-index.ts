@@ -1,3 +1,4 @@
+import type { QuotaFallback } from "@open-inspect/shared/types/provider-accounts";
 import { DEFAULT_HARNESS, type HarnessId } from "@open-inspect/shared/harnesses";
 import type { SessionMemoryPin } from "../memory/types";
 import {
@@ -185,6 +186,7 @@ export interface CreateSessionCommand extends SessionEntry {
   managedSkills?: Pinned<SessionSkillManifestInput>;
   /** Complete immutable model-provider authentication snapshot. */
   providerAuth?: SessionModelProviderAuthInput[];
+  quotaFallback?: QuotaFallback;
   /** Copy access grants with the parent row in the creation batch. */
   collaboratorSourceSessionId?: string;
   privateCreationActor?: { requestId: string; actorUserId: string };
@@ -333,32 +335,19 @@ export class SessionIndexStore {
       : session.managedSkills.kind === "resolved"
         ? this.bindManifestInserts(session.id, session.managedSkills.value)
         : this.bindManifestCopy(session.id, session.managedSkills.parentSessionId);
-    const providerAuthStmts = (session.providerAuth ?? []).map((auth) =>
-      this.db
-        .prepare(
-          `INSERT INTO session_model_provider_auth (
-             session_id, provider, auth_mode, provider_account_id, api_key_account_id,
-             selection_source, inherited_from_session_id, created_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT (session_id, provider) DO UPDATE SET
-             auth_mode = excluded.auth_mode,
-             provider_account_id = excluded.provider_account_id,
-             api_key_account_id = excluded.api_key_account_id,
-             selection_source = excluded.selection_source,
-             inherited_from_session_id = excluded.inherited_from_session_id,
-             created_at = excluded.created_at`
-        )
-        .bind(
-          session.id,
-          auth.provider,
-          auth.authMode,
-          "providerAccountId" in auth ? auth.providerAccountId : null,
-          "apiKeyAccountId" in auth ? (auth.apiKeyAccountId ?? null) : null,
-          auth.selectionSource,
-          auth.inheritedFromSessionId ?? null,
-          session.createdAt
-        )
+    const providerAuthStmts = this.bindProviderAuth(
+      session.id,
+      session.providerAuth ?? [],
+      session.createdAt
     );
+    const fallbackStmts = session.quotaFallback
+      ? [
+          this.db
+            .prepare("UPDATE sessions SET quota_fallback = ? WHERE id = ?")
+            .bind(JSON.stringify(session.quotaFallback), session.id),
+        ]
+      : [];
+
     const results = await this.db.batch([
       sessionStmt,
       ...repositoryStmts,
@@ -367,6 +356,7 @@ export class SessionIndexStore {
         ? new SessionMemorySelectionStore(this.db).bindPinned(session.id, session.memory)
         : []),
       ...providerAuthStmts,
+      ...fallbackStmts,
       ...(session.collaboratorSourceSessionId
         ? [
             this.db
@@ -533,6 +523,66 @@ export class SessionIndexStore {
       }
     }
     return result;
+  }
+
+  private bindProviderAuth(
+    sessionId: string,
+    rows: SessionModelProviderAuthInput[],
+    createdAt: number
+  ) {
+    return rows.map((auth) =>
+      this.db
+        .prepare(
+          `INSERT INTO session_model_provider_auth (
+             session_id, provider, auth_mode, provider_account_id, api_key_account_id,
+             selection_source, inherited_from_session_id, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (session_id, provider) DO UPDATE SET
+             auth_mode = excluded.auth_mode,
+             provider_account_id = excluded.provider_account_id,
+             api_key_account_id = excluded.api_key_account_id,
+             selection_source = excluded.selection_source,
+             inherited_from_session_id = excluded.inherited_from_session_id,
+             created_at = excluded.created_at`
+        )
+        .bind(
+          sessionId,
+          auth.provider,
+          auth.authMode,
+          "providerAccountId" in auth ? auth.providerAccountId : null,
+          "apiKeyAccountId" in auth ? (auth.apiKeyAccountId ?? null) : null,
+          auth.selectionSource,
+          auth.inheritedFromSessionId ?? null,
+          createdAt
+        )
+    );
+  }
+
+  /** The session actor is the sole writer. Switch the model and all credential pins atomically. */
+  async activateQuotaFallback(
+    sessionId: string,
+    fallback: QuotaFallback,
+    auth: SessionModelProviderAuthInput[]
+  ) {
+    await this.db.batch([
+      this.db
+        .prepare(
+          "UPDATE sessions SET harness = ?, model = ?, reasoning_effort = NULL, quota_fallback = NULL WHERE id = ?"
+        )
+        .bind(fallback.harness, fallback.model, sessionId),
+      this.db
+        .prepare("DELETE FROM session_model_provider_auth WHERE session_id = ?")
+        .bind(sessionId),
+      ...this.bindProviderAuth(
+        sessionId,
+        auth.map((row) =>
+          row.authMode === "provider_account" && row.providerAccountId === fallback.accountId
+            ? { ...row, selectionSource: "quota_fallback" }
+            : row
+        ),
+        Date.now()
+      ),
+    ]);
   }
 
   /** Explicit selections only: a provider without a row uses the default API key. */

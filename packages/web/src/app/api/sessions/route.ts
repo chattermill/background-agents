@@ -59,6 +59,7 @@ export async function POST(request: NextRequest) {
       skillSelection: body.skillSelection,
       includePersonalMemories: body.includePersonalMemories,
       providerSelections: body.providerSelections,
+      quotaFallback: body.quotaFallback,
       teamId: body.teamId,
       visibility: body.visibility,
     };

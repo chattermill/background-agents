@@ -245,6 +245,8 @@ export class UserEnvResolver {
       ),
       providerAccountEnv: await this.loadProviderAccountEnv(providerAuthModes, providerAccountIds),
     });
+    if (providerAuth.some((row) => row.selectionSource === "quota_fallback"))
+      sandboxEnv.INSPECT_FALLBACK_SESSION = "1";
     return { sandboxEnv, providerAuthModes, providerAccountIds, apiKeyIds };
   }
 

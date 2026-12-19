@@ -63,6 +63,7 @@ import { resolveLifecycleTimeouts } from "../sandbox/lifecycle/timeout-settings"
 import { McpServerStore } from "../db/mcp-servers";
 import { UserStore } from "../db/user-store";
 import { IntegrationSettingsStore, resolveSlackSettings } from "../db/integration-settings";
+import { prepareQuotaRetry } from "./quota-retry";
 import { SessionIndexStore } from "../db/session-index";
 import { TeamMembershipStore } from "../db/team-memberships";
 import { TeamChannelBindingStore } from "../db/team-channel-bindings";
@@ -653,7 +654,20 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     (title) => {
       titleService.applySessionTitleUpdate(title, { onlyIfUnset: true });
     },
-    () => mcpContext.disableRuntime()
+    () => mcpContext.disableRuntime(),
+    (messageId) =>
+      prepareQuotaRetry(
+        {
+          db,
+          sql,
+          index: sessionIndexStore,
+          messages: messageRepository,
+          publicId: getPublicSessionId,
+          getSession: () => sessionCoreRepository.getSession(),
+          checkpoint: (provider) => lifecycleManager.checkpointForFallback(provider),
+        },
+        messageId
+      )
   );
   const runtimeEventHandler = new SandboxRuntimeEventHandler(
     sessionCoreRepository,

@@ -1,4 +1,5 @@
 import type { SandboxEvent } from "@open-inspect/shared/types/sandbox-events";
+import { subscriptionExhausted } from "../../model-provider-accounts/quota-fallback";
 import type { Logger } from "../../logger";
 import type { BackgroundTasks } from "../../platform-ports";
 import type { CallbackNotificationService } from "../callback-notification-service";
@@ -43,7 +44,8 @@ export class SandboxExecutionEventHandler {
     >,
     private readonly transaction: <T>(closure: () => T) => T,
     private readonly offerFallbackTitle: (title: string) => void,
-    private readonly disableManagedMcp: () => void = () => {}
+    private readonly disableManagedMcp: () => void = () => {},
+    private readonly prepareRetry?: (messageId: string) => Promise<(() => void) | undefined>
   ) {}
 
   /**
@@ -59,10 +61,41 @@ export class SandboxExecutionEventHandler {
     if (title) this.offerFallbackTitle(title);
   }
 
+  private readonly settling = new Map<string, Promise<void>>();
+
   async handleExecutionComplete(
     event: Extract<SandboxEvent, { type: "execution_complete" }>,
     context: SandboxEventContext
   ): Promise<void> {
+    const active = this.settling.get(event.messageId);
+    if (active) return active;
+    const work = this.settle(event, context);
+    this.settling.set(event.messageId, work);
+    try {
+      await work;
+    } finally {
+      this.settling.delete(event.messageId);
+    }
+  }
+
+  private async settle(
+    event: Extract<SandboxEvent, { type: "execution_complete" }>,
+    context: SandboxEventContext
+  ): Promise<void> {
+    let retry: (() => void) | undefined;
+    if (
+      this.prepareRetry &&
+      context.processingMessage?.id === event.messageId &&
+      !event.success &&
+      event.error &&
+      subscriptionExhausted(event.error)
+    ) {
+      try {
+        retry = await this.prepareRetry(event.messageId);
+      } catch {
+        this.log.warn("subscription.retry_unavailable", { message_id: event.messageId });
+      }
+    }
     // Release the processing/stop fence and settle final cost in one commit.
     // No queue invocation may see a finished turn with its budget still stale.
     const { completion, budgetTransition } = this.transaction(() => {
@@ -71,6 +104,7 @@ export class SandboxExecutionEventHandler {
         context.processingMessage?.id === event.messageId
           ? this.messageRepository.recordMessageCompletion(event, context.now, "processing")
           : null;
+      if (completion) retry?.();
       if (!completion) this.messageRepository.clearMessageAwaitingStopConfirmation(event.messageId);
       return {
         completion,
@@ -107,14 +141,15 @@ export class SandboxExecutionEventHandler {
         isProcessing: this.messageRepository.getProcessingMessage() !== null,
       });
       this.broadcastPromptQueue();
-      this.backgroundTasks.submit(
-        () => this.callbackService.notifyComplete(event.messageId, event.success, event.error),
-        {
-          name: "callback.notify_complete",
-          context: { message_id: event.messageId },
-        }
-      );
-      await this.statusService.reconcileAfterExecution(event.success);
+      if (!retry)
+        this.backgroundTasks.submit(
+          () => this.callbackService.notifyComplete(event.messageId, event.success, event.error),
+          {
+            name: "callback.notify_complete",
+            context: { message_id: event.messageId },
+          }
+        );
+      if (!retry) await this.statusService.reconcileAfterExecution(event.success);
     } else {
       this.log.info("prompt.complete", {
         event: "prompt.complete",
@@ -123,10 +158,11 @@ export class SandboxExecutionEventHandler {
       });
     }
 
-    this.backgroundTasks.submit(() => this.triggerSnapshot("execution_complete"), {
-      name: "snapshot.trigger",
-      context: { reason: "execution_complete", message_id: event.messageId },
-    });
+    if (!retry)
+      this.backgroundTasks.submit(() => this.triggerSnapshot("execution_complete"), {
+        name: "snapshot.trigger",
+        context: { reason: "execution_complete", message_id: event.messageId },
+      });
     this.updateLastActivity(context.now);
     await this.scheduleInactivityCheck();
     await this.processMessageQueue();

@@ -131,3 +131,11 @@ Operators can trace the failure with the [debugging playbook](https://github.com
 - [Troubleshooting](/sessions/troubleshooting)
 - [Follow-ups and stopping](/sessions/follow-ups-and-stopping)
 - [Session lifecycle and statuses](/sessions/lifecycle-and-statuses)
+
+## Switch subscriptions on a usage limit
+
+When starting a session, choose **Subscription fallback** to let a different connected subscription continue a failed turn. This applies only to that session. Both accounts must be active and the backup model must be enabled.
+
+After a confirmed usage limit, Inspect saves the workspace and starts a fresh conversation on the backup harness in the same session. The backup receives the interrupted request and recent conversation text. The session stays on the backup for follow-ups. Check external actions before retrying manually, since actions taken during the interrupted turn may repeat.
+
+This requires a sandbox that supports live filesystem snapshots, explicit stop and restore. If Inspect cannot save a compatible checkpoint or the backup is unavailable, the original failure stands. API keys, transient throttling, context limits and session spend limits do not trigger a switch.

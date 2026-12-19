@@ -1,3 +1,4 @@
+import type { QuotaFallback } from "@open-inspect/shared/types/provider-accounts";
 import type { HarnessId } from "@open-inspect/shared/harnesses";
 import type { SessionMemoryPin } from "../memory/types";
 import type { Env } from "../types";
@@ -93,6 +94,7 @@ export interface SessionInitInput {
   managedSkills: Pinned<SessionSkillManifestInput>;
   /** Complete, immutable provider routing snapshot resolved by the caller. */
   providerAuth: SessionModelProviderAuthInput[];
+  quotaFallback?: QuotaFallback;
 }
 
 /**
@@ -211,6 +213,7 @@ export async function initializeSession(
     memory: input.memory,
     managedSkills: input.managedSkills,
     providerAuth: input.providerAuth,
+    quotaFallback: input.quotaFallback,
   });
 
   // Step 2: runtime init
