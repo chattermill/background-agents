@@ -1,4 +1,4 @@
-import { harnessIdSchema } from "../harnesses";
+import { harnessIdSchema } from "../harness-id";
 import { z } from "zod";
 import {
   MODEL_PROVIDERS,
