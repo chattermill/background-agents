@@ -164,6 +164,7 @@ export function GlobalSettingsSection({
         setEffort("");
         setHarness(DEFAULT_HARNESS);
         setProviderSelections({});
+        setQuotaFallback(null);
         setAutoReviewOnOpen(true);
         setEnabledRepos([]);
         setRepoScopeMode("all");
