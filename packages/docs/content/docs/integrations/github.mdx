@@ -338,3 +338,7 @@ Setup, rotation, and limitations are covered in [Source control](/configure/sour
 - [Trigger automations from GitHub events](/automations/github-events)
 - [Source control settings and commit signing](/configure/source-control)
 - [Reviewing changes in a session](/sessions/reviewing-changes)
+
+## Subscription fallback for reviews
+
+In GitHub integration settings, choose **Subscription fallback** to allow one retry on another subscription when a pull request review hits a usage limit. The retry keeps the checkout, review session and commit status target. It requires a live workspace snapshot and runs only before the first tool call, since a tool may already have posted the review. Changing or removing the backup withdraws it from pending reviews. Mentions and feedback autofix are excluded.

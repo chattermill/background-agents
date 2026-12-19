@@ -384,6 +384,10 @@ export async function handleCreateSession(
   }
   if (body.quotaFallback && spawnSource && spawnSource !== "user")
     return error("Only interactive sessions accept a fallback override", 400);
+  const githubReview = spawnSource === "github-bot" && body.githubReview === true;
+  const reviewFallback = githubReview
+    ? (await new IntegrationSettingsStore(ctx.db).getGlobal("github"))?.defaults?.quotaFallback
+    : undefined;
   const quotaFallback = body.quotaFallback;
   let providerAuth;
   try {
@@ -471,10 +475,11 @@ export async function handleCreateSession(
     sandboxSettings,
     spawnSource,
     // Only the GitHub bot's own service principal can mark a review session.
-    githubReview: spawnSource === "github-bot" && body.githubReview === true,
+    githubReview,
     managedSkills: resolvedPin(managedSkillsManifest),
     providerAuth,
-    quotaFallback,
+    quotaFallback:
+      quotaFallback ?? eligibleFallback(model, providerAuth, reviewFallback) ?? undefined,
   };
 
   try {

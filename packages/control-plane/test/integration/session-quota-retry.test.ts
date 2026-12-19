@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ModelPreferencesStore } from "../../src/db/model-preferences";
 import { ModelProviderAccountStore } from "../../src/db/model-provider-accounts";
+import { IntegrationSettingsStore } from "../../src/db/integration-settings";
 import { SessionIndexStore } from "../../src/db/session-index";
 import { cleanD1Tables } from "./cleanup";
 import { componentsOf, runInSessionDO } from "./session-do-access";
@@ -17,7 +18,7 @@ beforeEach(async () => {
   id = crypto.randomUUID();
 });
 
-async function setup() {
+async function setup(githubReview = false) {
   const accounts = new ModelProviderAccountStore(env.DB);
   await accounts.create({ id: primary, provider: "anthropic", displayName: "Primary" });
   await accounts.create({ id: backup, provider: "xai", displayName: "Backup" });
@@ -25,6 +26,8 @@ async function setup() {
     { modelId: fallback.model, enabled: true },
   ]);
   const { stub } = await initNamedSession(id, {
+    githubReview,
+    spawnSource: githubReview ? "github-bot" : "user",
     harness: "claude",
     model: "anthropic/claude-sonnet-5-5",
     providerAuth: [
@@ -45,7 +48,7 @@ async function setup() {
     id: "original",
     authorId: author!.id,
     content: "Finish the task",
-    source: "web",
+    source: githubReview ? "github" : "web",
     status: "processing",
     createdAt: Date.now(),
   });
@@ -110,5 +113,39 @@ it.each(["saved", "missing", "revoked", "unrelated"])(
       });
     });
     expect(await queryDO(stub, "SELECT id FROM messages WHERE status='pending'")).toHaveLength(0);
+  }
+);
+
+it.each(["before-tools", "possible-post", "withdrawn"])(
+  "keeps the original review callback and avoids duplicate posts (%s)",
+  async (scenario) => {
+    const { stub } = await setup(true);
+    const settings = new IntegrationSettingsStore(env.DB);
+    await settings.setGlobal("github", { defaults: { quotaFallback: fallback } });
+    if (scenario === "withdrawn") await settings.setGlobal("github", { defaults: {} });
+    if (scenario === "possible-post")
+      await queryDO(
+        stub,
+        "INSERT INTO events (id,type,data,message_id,created_at,timeline_sequence) VALUES ('call','tool_call','{}','original',2,2)"
+      );
+    const context = JSON.stringify({ source: "github_review", headSha: "c".repeat(40) });
+    await queryDO(stub, "UPDATE messages SET callback_context=?", context);
+    const delivered = await runInSessionDO(stub, async (instance) => {
+      const { lifecycleManager, messageQueue, sandboxEventProcessor, callbackService } =
+        componentsOf(instance);
+      lifecycleManager.checkpointForFallback = async () => true;
+      messageQueue.processMessageQueue = vi.fn(async () => {});
+      const notify = vi.spyOn(callbackService, "notifyComplete").mockResolvedValue(undefined);
+      await sandboxEventProcessor.processSandboxEvent(event);
+      return notify.mock.calls.length;
+    });
+    const queued = await queryDO(
+      stub,
+      "SELECT source,callback_context FROM messages WHERE status='pending'"
+    );
+    if (scenario === "before-tools") {
+      expect(delivered).toBe(0);
+      expect(queued).toEqual([{ source: "github", callback_context: context }]);
+    } else expect(queued).toHaveLength(0);
   }
 );

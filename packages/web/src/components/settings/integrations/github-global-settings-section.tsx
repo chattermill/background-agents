@@ -21,6 +21,7 @@ import {
 } from "@open-inspect/shared/harnesses";
 import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
 import { shouldClearModelForHarness } from "@/lib/session-harness";
+import { ReviewFallbackField } from "./review-fallback-field";
 import { HarnessSelect } from "./harness-select";
 import { browserApiFetch } from "@/lib/browser-api-fetch";
 import { Button } from "@/components/ui/button";
@@ -59,6 +60,7 @@ export function GlobalSettingsSection({
   const [model, setModel] = useState(settings?.defaults?.model ?? "");
   const [effort, setEffort] = useState(settings?.defaults?.reasoningEffort ?? "");
   const [harness, setHarness] = useState<HarnessId>(settings?.defaults?.harness ?? DEFAULT_HARNESS);
+  const [quotaFallback, setQuotaFallback] = useState(settings?.defaults?.quotaFallback ?? null);
   const [providerSelections, setProviderSelections] = useState<ModelProviderSelections>(
     settings?.defaults?.providerSelections ?? {}
   );
@@ -101,6 +103,7 @@ export function GlobalSettingsSection({
         setModel(settings.defaults?.model ?? "");
         setEffort(settings.defaults?.reasoningEffort ?? "");
         setHarness(settings.defaults?.harness ?? DEFAULT_HARNESS);
+        setQuotaFallback(settings.defaults?.quotaFallback ?? null);
         setProviderSelections(settings.defaults?.providerSelections ?? {});
         setAutoReviewOnOpen(settings.defaults?.autoReviewOnOpen ?? true);
         setEnabledRepos(settings.enabledRepos ?? []);
@@ -196,6 +199,7 @@ export function GlobalSettingsSection({
         ...(harness !== DEFAULT_HARNESS ? { harness } : {}),
         ...(effort ? { reasoningEffort: effort } : {}),
         // Undefined (nothing pinned) is dropped from the JSON body, clearing stored pins.
+        ...(quotaFallback ? { quotaFallback } : {}),
         providerSelections: savedProviderSelections(harness, providerSelections),
         ...(triggerUserMode === "specific" ? { allowedTriggerUsers } : {}),
         ...(triggerUserMode === "write_access" && additionalTriggerUsers.length > 0
@@ -324,6 +328,17 @@ export function GlobalSettingsSection({
         />
       </div>
 
+      <ReviewFallbackField
+        value={quotaFallback}
+        models={enabledModelOptions}
+        disabled={saving}
+        onChange={(next) => {
+          setQuotaFallback(next);
+          setDirty(true);
+          setError("");
+        }}
+        description="Retry a pull request review once if its subscription limit is reached before the first tool call. Requires workspace snapshots."
+      />
       <RepositoryScopeSelector
         name="repo-scope"
         mode={repoScopeMode}

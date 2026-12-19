@@ -1,3 +1,5 @@
+import type { QuotaFallback } from "@open-inspect/shared/types/provider-accounts";
+import { resolveQuotaFallbackAuth } from "../model-provider-accounts/quota-fallback";
 import { DEFAULT_MENTIONS_POLICY } from "@open-inspect/shared/slack";
 import { parseRepositoryFullName } from "@open-inspect/shared/types/repositories";
 import { isEnvironmentId } from "@open-inspect/shared/types/environments";
@@ -94,6 +96,7 @@ export interface IntegrationSettingsWriteOptions {
 
 /** Settings fields that choose how an integration's sessions run. */
 interface AgentSelectionSettings {
+  quotaFallback?: QuotaFallback;
   model?: string;
   harness?: HarnessId;
   providerSelections?: ModelProviderSelections;
@@ -527,13 +530,26 @@ export class IntegrationSettingsStore {
     if (!AGENT_SELECTION_INTEGRATIONS.has(integrationId)) return;
     const modelGiven = next.model !== undefined;
     const selectionsGiven = next.providerSelections !== undefined;
-    if (!modelGiven && !selectionsGiven) return;
+    if (!modelGiven && !selectionsGiven && !next.quotaFallback) return;
     let stored: AgentSelectionSettings | undefined;
     try {
       stored = ((await readStored()) ?? undefined) as AgentSelectionSettings | undefined;
     } catch (e) {
       // Unreadable stored settings are replaced by this write; check everything it saves.
       if (!(e instanceof IntegrationSettingsValidationError)) throw e;
+    }
+
+    if (
+      next.quotaFallback &&
+      JSON.stringify(next.quotaFallback) !== JSON.stringify(stored?.quotaFallback)
+    ) {
+      try {
+        await resolveQuotaFallbackAuth(this.db, next.quotaFallback, true);
+      } catch (e) {
+        if (e instanceof ProviderAccountSelectionPolicyError)
+          throw new IntegrationSettingsValidationError(e.message);
+        throw e;
+      }
     }
 
     // The harness these settings' sessions run on: the one saved at this level, else (for a repo)

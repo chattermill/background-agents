@@ -2,7 +2,7 @@
 
 import { harnessIdSchema } from "../harnesses";
 import { classificationConfigurationIssueSchema } from "../classification";
-import { modelProviderSelectionsSchema } from "./provider-accounts";
+import { modelProviderSelectionsSchema, quotaFallbackSchema } from "./provider-accounts";
 import { escapeRegExp } from "../regex";
 import { z } from "zod";
 import { teamSettingsSchema } from "./teams";
@@ -675,7 +675,9 @@ function integrationGlobalSettingsSchema<T extends z.ZodType<object>>(defaults: 
 /** Runtime schemas are the source of truth for every persisted settings type. */
 export const integrationSettingsSchemas = {
   github: {
-    global: integrationGlobalSettingsSchema(githubBotSettingsSchema),
+    global: integrationGlobalSettingsSchema(
+      githubBotSettingsSchema.extend({ quotaFallback: quotaFallbackSchema.optional() })
+    ),
     repo: githubBotSettingsSchema,
   },
   linear: {

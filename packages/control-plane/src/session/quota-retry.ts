@@ -1,6 +1,7 @@
 import { getSubscriptionProviderForModel } from "@open-inspect/shared/models";
 import { quotaFallbackSchema } from "@open-inspect/shared/types/provider-accounts";
 import { generateId } from "../auth/crypto";
+import { IntegrationSettingsStore } from "../db/integration-settings";
 import type { SessionIndexStore } from "../db/session-index";
 import type { SqlDatabase } from "../db/sql-database";
 import {
@@ -57,12 +58,32 @@ export async function prepareQuotaRetry(
     session.budget_exhausted ||
     !message ||
     message.status !== "processing" ||
-    session.spawn_source !== "user" ||
-    !["web", "api"].includes(message.source) ||
     message.autofix_feedback_key
   )
     return;
   const id = deps.publicId();
+  const interactive = session.spawn_source === "user" && ["web", "api"].includes(message.source);
+  const githubReview =
+    session.spawn_source === "github-bot" &&
+    message.source === "github" &&
+    (await index.isGitHubReview(id));
+  if (!interactive && !githubReview) return;
+  if (githubReview) {
+    // Review publication is a tool call in the sandbox. Once a tool may have
+    // published a review, replay cannot guarantee a single external post.
+    if (
+      sql
+        .exec("SELECT 1 FROM events WHERE type = 'tool_call' AND message_id = ? LIMIT 1", messageId)
+        .toArray().length
+    )
+      return;
+    if (
+      sql.exec("SELECT 1 FROM messages WHERE status IN ('completed','failed') LIMIT 1").toArray()
+        .length
+    )
+      return;
+  }
+
   const row = await db
     .prepare(
       "SELECT quota_fallback, user_id FROM sessions WHERE id = ? AND quota_fallback IS NOT NULL"
@@ -71,11 +92,16 @@ export async function prepareQuotaRetry(
     .first<{ quota_fallback: string; user_id: string | null }>();
   if (!row) return;
   const fallback = quotaFallbackSchema.parse(JSON.parse(row.quota_fallback));
+  if (githubReview) {
+    const live = (await new IntegrationSettingsStore(db).getGlobal("github"))?.defaults
+      ?.quotaFallback;
+    if (JSON.stringify(live) !== JSON.stringify(fallback)) return;
+  }
   const model = message.model || session.model;
   if (!model || !eligibleFallback(model, await index.getProviderAuth(id), fallback)) return;
   const provider = getSubscriptionProviderForModel(fallback.model);
   if (!provider) return;
-  const auth = await resolveQuotaFallbackAuth(db, fallback, false);
+  const auth = await resolveQuotaFallbackAuth(db, fallback, !interactive);
   const current = () =>
     messages.getProcessingMessage()?.id === messageId && deps.getSession()?.budget_exhausted === 0;
   const batch = messages.getBatchMembers(messageId);

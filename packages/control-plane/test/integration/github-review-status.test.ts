@@ -1,3 +1,7 @@
+import { env } from "cloudflare:test";
+import { ModelProviderAccountStore } from "../../src/db/model-provider-accounts";
+import { ModelPreferencesStore } from "../../src/db/model-preferences";
+import { IntegrationSettingsStore } from "../../src/db/integration-settings";
 import { TEST_MODELS } from "@open-inspect/shared/models";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitHubSourceControlProvider } from "../../src/source-control/providers/github-provider";
@@ -16,7 +20,7 @@ const REVIEW_CONTEXT = {
   headSha: "a".repeat(40),
 };
 
-async function createSession(githubReview: boolean): Promise<string> {
+async function createSession(githubReview: boolean, subscription = false): Promise<string> {
   vi.spyOn(GitHubSourceControlProvider.prototype, "checkRepositoryAccess").mockResolvedValue({
     repoId: REPO_ID,
     repoOwner: "acme",
@@ -29,7 +33,8 @@ async function createSession(githubReview: boolean): Promise<string> {
     actor: BOT_ACTOR,
     body: JSON.stringify({
       title: "GitHub: PR #42",
-      model: TEST_MODELS.default,
+      model: subscription ? "anthropic/claude-sonnet-5-5" : TEST_MODELS.default,
+      ...(subscription ? { harness: "claude" } : {}),
       repoOwner: "acme",
       repoName: "web-app",
       githubReview,
@@ -51,6 +56,38 @@ function botPrompt(sessionId: string, callbackContext: unknown) {
 describe("github-bot review status callback context", () => {
   beforeEach(() => cleanD1Tables());
   afterEach(() => vi.restoreAllMocks());
+
+  it.each([true, false])(
+    "pins the configured backup only on reviews (review %s)",
+    async (review) => {
+      const accounts = new ModelProviderAccountStore(env.DB);
+      const primary = "a".repeat(32);
+      const backup = "b".repeat(32);
+      await accounts.create({ id: primary, provider: "anthropic", displayName: "Primary" });
+      await accounts.create({ id: backup, provider: "xai", displayName: "Backup" });
+      await new ModelPreferencesStore(env.DB).applyChanges([
+        { modelId: "xai/grok-4.7", enabled: true },
+      ]);
+      const quotaFallback = {
+        model: "xai/grok-4.7",
+        harness: "opencode",
+        accountId: backup,
+      } as const;
+      await new IntegrationSettingsStore(env.DB).setGlobal("github", {
+        defaults: {
+          harness: "claude",
+          model: "anthropic/claude-sonnet-5-5",
+          providerSelections: { anthropic: { mode: "provider_account", accountId: primary } },
+          quotaFallback,
+        },
+      });
+      const sessionId = await createSession(review, true);
+      const raw = await env.DB.prepare("SELECT quota_fallback FROM sessions WHERE id=?")
+        .bind(sessionId)
+        .first<string>("quota_fallback");
+      expect(raw ? JSON.parse(raw) : null).toEqual(review ? quotaFallback : null);
+    }
+  );
 
   it("accepts the context for the review session's own repository", async () => {
     const sessionId = await createSession(true);

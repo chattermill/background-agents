@@ -704,6 +704,29 @@ describe("GitHubIntegrationSettings", () => {
     expect(body.settings.defaults.providerSelections).toEqual({ anthropic: { mode: "api_key" } });
   });
 
+  it("can turn off a saved review fallback even if the account is unavailable", async () => {
+    const user = userEvent.setup();
+    setupSWR({
+      global: {
+        defaults: {
+          quotaFallback: {
+            harness: "opencode",
+            model: "openai/gpt-5.4",
+            accountId: "b".repeat(32),
+          },
+        },
+      },
+    });
+    fetchMock.mockResolvedValue(okJson({}));
+    render(<GitHubIntegrationSettings />);
+    await user.click(screen.getByRole("combobox", { name: "Subscription fallback" }));
+    await user.click(await screen.findByRole("option", { name: "Off" }));
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+    expect(
+      JSON.parse(fetchMock.mock.calls[0][1].body as string).settings.defaults
+    ).not.toHaveProperty("quotaFallback");
+  });
+
   it("saves a global provider authentication pin", async () => {
     const user = userEvent.setup();
     modelState.accounts = [
