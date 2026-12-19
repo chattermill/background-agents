@@ -564,7 +564,21 @@ export class SessionIndexStore {
     fallback: QuotaFallback,
     auth: SessionModelProviderAuthInput[]
   ) {
-    await this.db.batch([
+    // Read the exact pre-switch state in the same atomic batch. D1 and
+    // the session actor's local completion transaction cannot share a commit.
+    const [previous, pins] = await this.db.batch([
+      this.db
+        .prepare(
+          "SELECT harness, model, reasoning_effort, quota_fallback FROM sessions WHERE id = ?"
+        )
+        .bind(sessionId),
+      this.db
+        .prepare(
+          `SELECT provider, auth_mode, provider_account_id, api_key_account_id,
+                selection_source, inherited_from_session_id, created_at
+              FROM session_model_provider_auth WHERE session_id = ?`
+        )
+        .bind(sessionId),
       this.db
         .prepare(
           "UPDATE sessions SET harness = ?, model = ?, reasoning_effort = NULL, quota_fallback = NULL WHERE id = ?"
@@ -583,6 +597,44 @@ export class SessionIndexStore {
         Date.now()
       ),
     ]);
+    return async () => {
+      const row = previous!.results[0] as {
+        harness: string | null;
+        model: string | null;
+        reasoning_effort: string | null;
+        quota_fallback: string | null;
+      };
+      const original = pins!.results as (SessionModelProviderAuthRow & { created_at: number })[];
+      await this.db.batch([
+        this.db
+          .prepare(
+            "UPDATE sessions SET harness = ?, model = ?, reasoning_effort = ?, quota_fallback = ? WHERE id = ?"
+          )
+          .bind(row.harness, row.model, row.reasoning_effort, row.quota_fallback, sessionId),
+        this.db
+          .prepare("DELETE FROM session_model_provider_auth WHERE session_id = ?")
+          .bind(sessionId),
+        ...original.map((pin) =>
+          this.db
+            .prepare(
+              `INSERT INTO session_model_provider_auth (
+            session_id, provider, auth_mode, provider_account_id, api_key_account_id,
+            selection_source, inherited_from_session_id, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              sessionId,
+              pin.provider,
+              pin.auth_mode,
+              pin.provider_account_id,
+              pin.api_key_account_id,
+              pin.selection_source,
+              pin.inherited_from_session_id,
+              pin.created_at
+            )
+        ),
+      ]);
+    };
   }
 
   /** Explicit selections only: a provider without a row uses the default API key. */

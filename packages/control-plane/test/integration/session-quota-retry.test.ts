@@ -149,3 +149,53 @@ it.each(["before-tools", "possible-post", "withdrawn"])(
     } else expect(queued).toHaveLength(0);
   }
 );
+
+it.each(["stop", "budget"])(
+  "restores the original pins when %s prevents enqueue",
+  async (scenario) => {
+    const { stub } = await setup();
+    const snapshot = async () => ({
+      session: await env.DB.prepare(
+        "SELECT harness, model, reasoning_effort, quota_fallback FROM sessions WHERE id=?"
+      )
+        .bind(id)
+        .first(),
+      pins: (
+        await env.DB.prepare(
+          "SELECT * FROM session_model_provider_auth WHERE session_id=? ORDER BY provider"
+        )
+          .bind(id)
+          .all()
+      ).results,
+      local: await queryDO(
+        stub,
+        "SELECT harness, model, reasoning_effort, agent_session_id FROM session"
+      ),
+    });
+    const before = await snapshot();
+    const activated = await runInSessionDO(stub, async (instance, state) => {
+      const { lifecycleManager, messageQueue, sandboxEventProcessor } = componentsOf(instance);
+      lifecycleManager.checkpointForFallback = async () => true;
+      messageQueue.processMessageQueue = vi.fn(async () => {});
+      const activate = SessionIndexStore.prototype.activateQuotaFallback;
+      const spy = vi
+        .spyOn(SessionIndexStore.prototype, "activateQuotaFallback")
+        .mockImplementationOnce(async function (this: SessionIndexStore, ...args) {
+          const rollback = await activate.apply(this, args);
+          if (scenario === "stop")
+            state.storage.sql.exec("UPDATE messages SET status='failed' WHERE id='original'");
+          else state.storage.sql.exec("UPDATE session SET budget_exhausted=1");
+          return rollback;
+        });
+      try {
+        await sandboxEventProcessor.processSandboxEvent(event);
+        return spy.mock.calls.length;
+      } finally {
+        spy.mockRestore();
+      }
+    });
+    expect(activated).toBe(1);
+    expect(await snapshot()).toEqual(before);
+    expect(await queryDO(stub, "SELECT id FROM messages WHERE status='pending'")).toHaveLength(0);
+  }
+);

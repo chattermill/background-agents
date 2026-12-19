@@ -44,12 +44,17 @@ export interface RetryDependencies {
   checkpoint(provider: string): Promise<boolean>;
 }
 
+export interface PreparedQuotaRetry {
+  enqueue(): boolean;
+  rollback(): Promise<void>;
+}
+
 /** Prepare while the original message still owns the processing slot. The returned
  * operation runs inside its completion transaction so there is no queue gap. */
 export async function prepareQuotaRetry(
   deps: RetryDependencies,
   messageId: string
-): Promise<(() => void) | undefined> {
+): Promise<PreparedQuotaRetry | undefined> {
   const { db, index, sql, messages } = deps;
   const session = deps.getSession();
   const message = messages.getMessageById(messageId);
@@ -116,29 +121,33 @@ export async function prepareQuotaRetry(
     .join("\n\n");
   const nextId = generateId();
   if (!current() || !(await deps.checkpoint(provider)) || !current()) return;
-  await index.activateQuotaFallback(id, fallback, auth);
-  sql.exec(
-    "UPDATE session SET harness = ?, model = ?, reasoning_effort = NULL, agent_session_id = NULL",
-    fallback.harness,
-    fallback.model
-  );
-  if (!current()) return;
-  return () => {
-    messages.createMessage({
-      id: nextId,
-      authorId: message.author_id,
-      authorCanonicalUserId: message.author_canonical_user_id,
-      admittedCanonicalUserId: message.admitted_canonical_user_id,
-      mcpEligible: message.mcp_eligible === 1,
-      content,
-      source: message.source,
-      model: fallback.model,
-      attachments: message.attachments,
-      callbackContext: message.callback_context,
-      originContext: message.origin_context,
-      status: "pending",
-      createdAt: message.created_at,
-    });
-    sql.exec("UPDATE attachments SET message_id = ? WHERE message_id = ?", nextId, messageId);
+  const rollback = await index.activateQuotaFallback(id, fallback, auth);
+  return {
+    rollback,
+    enqueue() {
+      if (deps.getSession()?.budget_exhausted !== 0) return false;
+      sql.exec(
+        "UPDATE session SET harness = ?, model = ?, reasoning_effort = NULL, agent_session_id = NULL",
+        fallback.harness,
+        fallback.model
+      );
+      messages.createMessage({
+        id: nextId,
+        authorId: message.author_id,
+        authorCanonicalUserId: message.author_canonical_user_id,
+        admittedCanonicalUserId: message.admitted_canonical_user_id,
+        mcpEligible: message.mcp_eligible === 1,
+        content,
+        source: message.source,
+        model: fallback.model,
+        attachments: message.attachments,
+        callbackContext: message.callback_context,
+        originContext: message.origin_context,
+        status: "pending",
+        createdAt: message.created_at,
+      });
+      sql.exec("UPDATE attachments SET message_id = ? WHERE message_id = ?", nextId, messageId);
+      return true;
+    },
   };
 }
