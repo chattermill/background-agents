@@ -741,6 +741,7 @@ describe("Scheduler", () => {
         expect.any(String),
         expect.any(Number),
         expect.any(Number),
+        null,
         null
       );
       await expect(getInitBody(fetchMock)).resolves.toMatchObject({
@@ -846,6 +847,7 @@ describe("Scheduler", () => {
         expect.any(String),
         expect.any(Number),
         expect.any(Number),
+        null,
         null
       );
       expect(mockStore.updateRun).toHaveBeenCalledWith(
@@ -1446,6 +1448,7 @@ describe("Scheduler", () => {
         expect.any(String),
         expect.any(Number),
         expect.any(Number),
+        null,
         null
       );
       // One strike for the invocation, not per failed child.
@@ -1653,6 +1656,7 @@ describe("Scheduler", () => {
         expect.any(String),
         expect.any(Number),
         expect.any(Number),
+        null,
         null
       );
       expect(mockStore.claimRunSession.mock.invocationCallOrder[0]).toBeLessThan(
@@ -2357,6 +2361,7 @@ describe("Scheduler", () => {
         expect.any(String),
         expect.any(Number),
         expect.any(Number),
+        null,
         null
       );
       await expect(getInitBody(fetchMock)).resolves.toMatchObject({
@@ -2697,6 +2702,7 @@ describe("Scheduler", () => {
           expect.any(String),
           expect.any(Number),
           expect.any(Number),
+          null,
           null
         );
       });
