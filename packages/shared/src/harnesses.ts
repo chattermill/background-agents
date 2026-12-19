@@ -12,7 +12,7 @@
  * of recognized names.
  */
 
-import { z } from "zod";
+import { HARNESS_IDS, DEFAULT_HARNESS, type HarnessId } from "./harness-id";
 import {
   extractProviderAndModel,
   getReasoningConfig,
@@ -37,10 +37,7 @@ import {
 } from "./model-providers";
 import type { ModelProviderSelections, ProviderAuthMode } from "./types/provider-accounts";
 
-export const HARNESS_IDS = ["opencode", "claude", "codex"] as const;
-export type HarnessId = (typeof HARNESS_IDS)[number];
-export const DEFAULT_HARNESS: HarnessId = "opencode";
-export const harnessIdSchema = z.enum(HARNESS_IDS);
+export { HARNESS_IDS, DEFAULT_HARNESS, harnessIdSchema, type HarnessId } from "./harness-id";
 
 export interface HarnessCapabilities {
   /** User-facing name. Never "Claude Code" (branding rule). */
