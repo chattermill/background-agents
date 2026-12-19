@@ -1,8 +1,6 @@
+import { quotaFallbackSchema } from "@open-inspect/shared/types/provider-accounts";
 import type * as Crypto from "../auth/crypto";
-import {
-  quotaFallbackSchema,
-  type AutomationInvocationSource,
-} from "@open-inspect/shared/types/automations";
+import { type AutomationInvocationSource } from "@open-inspect/shared/types/automations";
 import {
   isDuplicateKeyError,
   allRunsUnauthorized,

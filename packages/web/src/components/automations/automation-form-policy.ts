@@ -20,7 +20,6 @@ import {
   validateAutomationTargetCounts,
   type Automation,
   type AutomationRepositoryInput,
-  type QuotaFallback,
 } from "@open-inspect/shared/types/automations";
 import { isValidHarnessReasoningEffort } from "@open-inspect/shared/harnesses";
 import { DEFAULT_MODEL } from "@open-inspect/shared/models";
@@ -31,7 +30,10 @@ import {
 } from "@open-inspect/shared/harnesses";
 import type { HarnessModelAvailability } from "@/lib/session-harness";
 import { repositoryKey } from "./automation-target-selection";
-import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
+import type {
+  ModelProviderSelections,
+  QuotaFallback,
+} from "@open-inspect/shared/types/provider-accounts";
 
 export interface AutomationFormValues {
   teamId?: string | null;

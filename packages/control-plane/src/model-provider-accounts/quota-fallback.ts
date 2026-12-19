@@ -4,12 +4,11 @@ import {
   isValidModel,
   normalizeModelId,
 } from "@open-inspect/shared/models";
-import { quotaFallbackSchema, type QuotaFallback } from "@open-inspect/shared/types/automations";
-import type { AutomationRow } from "../db/automation-store";
+import { type QuotaFallback } from "@open-inspect/shared/types/provider-accounts";
 import { ModelPreferencesStore } from "../db/model-preferences";
 import type { SqlDatabase } from "../db/sql-database";
-import type { SessionModelProviderAuthInput } from "../model-provider-accounts/provider-auth-contracts";
-import { ProviderAccountSelectionPolicyError } from "../model-provider-accounts/selection-policy";
+import type { SessionModelProviderAuthInput } from "./provider-auth-contracts";
+import { ProviderAccountSelectionPolicyError } from "./selection-policy";
 import { resolveSessionProviderAuth } from "../session/provider-account-resolution";
 
 /** Terminal subscription errors only. A generic 429, context limit or early warning is insufficient. */
@@ -31,22 +30,26 @@ export function subscriptionExhausted(error: string): boolean {
 
 /** A primary API key or the fallback account itself must never arm the retry. */
 export function eligibleFallback(
-  automation: Pick<AutomationRow, "model" | "quota_fallback">,
-  auth: SessionModelProviderAuthInput[]
-): string | null {
-  if (!automation.quota_fallback || !isValidModel(automation.model)) return null;
-  const provider = getSubscriptionProviderForModel(normalizeModelId(automation.model));
+  model: string,
+  auth: readonly SessionModelProviderAuthInput[],
+  fallback: QuotaFallback | null | undefined
+): QuotaFallback | null {
+  if (!fallback || !isValidModel(model)) return null;
+  const provider = getSubscriptionProviderForModel(normalizeModelId(model));
   const primary = auth.find((item) => item.provider === provider);
-  if (primary?.authMode !== "provider_account") return null;
-  const fallback = quotaFallbackSchema.parse(JSON.parse(automation.quota_fallback));
-  return primary.providerAccountId === fallback.accountId ? null : automation.quota_fallback;
+  return primary?.authMode === "provider_account" &&
+    primary.providerAccountId &&
+    primary.providerAccountId !== fallback.accountId
+    ? fallback
+    : null;
 }
 
 /** Resolve only the selected backup pin against live policy. Primary pins can be incompatible
  * with the new harness. Never silently substitute an API key or another account. */
 export async function resolveQuotaFallbackAuth(
   db: SqlDatabase,
-  fallback: QuotaFallback
+  fallback: QuotaFallback,
+  unattended: boolean
 ): Promise<SessionModelProviderAuthInput[]> {
   const { model, harness, accountId } = fallback;
   const enabled = await new ModelPreferencesStore(db).getEnabledModels();
@@ -63,12 +66,9 @@ export async function resolveQuotaFallbackAuth(
       400
     );
   }
-  const auth = await resolveSessionProviderAuth(db, {
+  return resolveSessionProviderAuth(db, {
     harness,
-    unattended: true,
+    unattended,
     explicit: { [provider]: { mode: "provider_account", accountId } },
   });
-  return auth.map((item) =>
-    item.provider === provider ? { ...item, selectionSource: "automation_pin" } : item
-  );
 }

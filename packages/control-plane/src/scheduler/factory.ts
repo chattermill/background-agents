@@ -36,7 +36,7 @@ import {
   AutomationSessionService,
   type AutomationSessionServiceDeps,
 } from "./automation-session-service";
-import { resolveQuotaFallbackAuth } from "./quota-fallback";
+import { resolveQuotaFallbackAuth } from "../model-provider-accounts/quota-fallback";
 import { resolveAutomationProviderAuth } from "./launch-admission";
 import { AutomationLaunchAdmissionService } from "./launch-admission-service";
 import { executionDeadlineMs } from "./launch-policy";
@@ -137,7 +137,13 @@ export function createScheduler(
     grants: new TeamRepositoryGrantStore(db),
     resolveProviderAuth: (automationId, harness, fallback) =>
       fallback
-        ? resolveQuotaFallbackAuth(db, fallback)
+        ? resolveQuotaFallbackAuth(db, fallback, true).then((rows) =>
+            rows.map((row) =>
+              row.authMode === "provider_account" && row.providerAccountId === fallback.accountId
+                ? { ...row, selectionSource: "automation_pin" }
+                : row
+            )
+          )
         : resolveAutomationProviderAuth(db, automationId, harness),
     // A saved model whose provider has since been disconnected fails the run with a
     // configuration error naming the provider; it never falls back to another model.

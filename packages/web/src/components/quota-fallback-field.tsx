@@ -5,7 +5,7 @@ import {
   harnessSupportsProviderAuth,
 } from "@open-inspect/shared/harnesses";
 import { getSubscriptionProviderForModel, type ModelCategory } from "@open-inspect/shared/models";
-import type { QuotaFallback } from "@open-inspect/shared/types/automations";
+import type { QuotaFallback } from "@open-inspect/shared/types/provider-accounts";
 import type { ModelProviderAccount } from "@open-inspect/shared/types/provider-accounts";
 import {
   Select,
@@ -14,13 +14,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { FieldDescription } from "./automation-form-field";
 
 function optionId(value: QuotaFallback | null) {
   return value ? [value.harness, value.model, value.accountId].join(":") : "off";
 }
 
 export function QuotaFallbackField({
+  description,
   models,
   accounts,
   duplicateAccount,
@@ -28,6 +28,7 @@ export function QuotaFallbackField({
   disabled,
   onChange,
 }: {
+  description: string;
   models: ModelCategory[];
   accounts: ModelProviderAccount[];
   value: QuotaFallback | null;
@@ -88,11 +89,7 @@ export function QuotaFallbackField({
           The fallback must use a different subscription from the primary model.
         </p>
       )}
-      <FieldDescription>
-        Choose a different subscription to retry a scheduled run once when its usage limit is
-        reached. The new session starts from the beginning and may repeat earlier actions. API keys
-        and manual runs are excluded.
-      </FieldDescription>
+      <p className="text-xs text-muted-foreground leading-normal">{description}</p>
     </div>
   );
 }

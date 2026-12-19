@@ -1,5 +1,5 @@
 import { getValidHarnessOrDefault, type HarnessId } from "@open-inspect/shared/harnesses";
-import type { QuotaFallback } from "@open-inspect/shared/types/automations";
+import type { QuotaFallback } from "@open-inspect/shared/types/provider-accounts";
 import type { Team } from "@open-inspect/shared/types/teams";
 import type { AutomationRow, AutomationRunRow, TeamGrantsVersion } from "../db/automation-store";
 import type { TeamRepositoryGrantStore } from "../db/team-repository-grants";

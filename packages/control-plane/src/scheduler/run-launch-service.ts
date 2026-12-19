@@ -1,8 +1,9 @@
+import { quotaFallbackSchema } from "@open-inspect/shared/types/provider-accounts";
 import type { SandboxSettings } from "@open-inspect/shared/types/integrations";
 import type { SessionContinuityService } from "./session-continuity-service";
 import type * as Crypto from "../auth/crypto";
 import type { AutomationRow, AutomationRunRow, AutomationStore } from "../db/automation-store";
-import { eligibleFallback } from "./quota-fallback";
+import { eligibleFallback } from "../model-provider-accounts/quota-fallback";
 import { HarnessAdmissionError } from "../harness-admission";
 import { ProviderAccountSelectionPolicyError } from "../model-provider-accounts/selection-policy";
 import type { Logger } from "../logger";
@@ -66,7 +67,14 @@ export class AutomationRunLaunchService {
         sessionId,
         claimedAt,
         claimedAt + this.deps.executionDeadlineMs(DEPLOYMENT_DEFAULT_SANDBOX_SETTINGS),
-        eligibleFallback(automation, launch.providerAuthSnapshot.providerAuth)
+        automation.quota_fallback &&
+          eligibleFallback(
+            automation.model,
+            launch.providerAuthSnapshot.providerAuth,
+            quotaFallbackSchema.parse(JSON.parse(automation.quota_fallback))
+          )
+          ? automation.quota_fallback
+          : null
       );
       if (!claimed) {
         throw new Error("Automation run was recovered before launch claimed its session");

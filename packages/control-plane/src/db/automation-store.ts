@@ -1,3 +1,4 @@
+import { quotaFallbackSchema } from "@open-inspect/shared/types/provider-accounts";
 /**
  * AutomationStore — D1 persistence for automations and automation runs.
  *
@@ -24,7 +25,6 @@ import type {
 import {
   AUTOMATION_RUN_SUPERSEDED_SKIP_REASON,
   automationInvocationStatusSchema,
-  quotaFallbackSchema,
   DEFAULT_AUTOMATION_MAX_CONCURRENT_RUNS,
 } from "@open-inspect/shared/types/automations";
 import {

@@ -4,25 +4,25 @@ import { eligibleFallback, subscriptionExhausted } from "./quota-fallback";
 it("requires a different subscription for the primary model", () => {
   const accountId = "a".repeat(32);
   const model = "xai/grok-4.7";
-  const automation = {
-    model,
-    quota_fallback: JSON.stringify({ model, harness: "opencode", accountId }),
-  };
+  const fallback = { model, harness: "opencode", accountId } as const;
   const pin = {
     provider: "xai",
     authMode: "provider_account",
     providerAccountId: accountId,
     selectionSource: "explicit",
   } as const;
-  expect(eligibleFallback(automation, [pin])).toBeNull();
-  expect(eligibleFallback(automation, [{ ...pin, provider: "openai" }])).toBeNull();
+  expect(eligibleFallback(model, [], fallback)).toBeNull();
+  expect(eligibleFallback(model, [pin], fallback)).toBeNull();
+  expect(eligibleFallback(model, [{ ...pin, provider: "openai" }], fallback)).toBeNull();
   expect(
-    eligibleFallback(automation, [
-      { provider: "xai", authMode: "api_key", selectionSource: "explicit" },
-    ])
+    eligibleFallback(
+      model,
+      [{ provider: "xai", authMode: "api_key", selectionSource: "explicit" }],
+      fallback
+    )
   ).toBeNull();
-  expect(eligibleFallback(automation, [{ ...pin, providerAccountId: "b".repeat(32) }])).toBe(
-    automation.quota_fallback
+  expect(eligibleFallback(model, [{ ...pin, providerAccountId: "b".repeat(32) }], fallback)).toBe(
+    fallback
   );
 });
 

@@ -30,7 +30,7 @@ import type { AutomationFailureService } from "./failure-service";
 import type { AutomationRecoveryService } from "./recovery-service";
 import type { AutomationEventHandler } from "./event-handler";
 import type { AutomationCommitStatusService } from "./commit-status-service";
-import { subscriptionExhausted } from "./quota-fallback";
+import { subscriptionExhausted } from "../model-provider-accounts/quota-fallback";
 import { TICK_CHILD_LAUNCH_BUDGET } from "./launch-policy";
 
 export interface SchedulerDeps {

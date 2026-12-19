@@ -53,7 +53,7 @@ import {
   ProviderSelectionError,
   parseAndValidateProviderSelections,
 } from "../model-provider-accounts/provider-selections";
-import { resolveQuotaFallbackAuth } from "../scheduler/quota-fallback";
+import { resolveQuotaFallbackAuth } from "../model-provider-accounts/quota-fallback";
 import { generateId } from "../auth/crypto";
 import {
   applyIdentityEnforcement,
@@ -391,7 +391,7 @@ async function handleCreateAutomation(
   if (harnessAuthIncompatibility) return error(harnessAuthIncompatibility.message, 400);
   try {
     await validateHarnessAutomationAuth(ctx.db, harness, model, providerSelections);
-    if (body.quotaFallback) await resolveQuotaFallbackAuth(ctx.db, body.quotaFallback);
+    if (body.quotaFallback) await resolveQuotaFallbackAuth(ctx.db, body.quotaFallback, true);
   } catch (cause) {
     if (cause instanceof HarnessAdmissionError) return harnessErrorResponse(cause);
     if (cause instanceof ProviderAccountSelectionPolicyError)
@@ -672,7 +672,7 @@ async function handleUpdateAutomation(
   const requestedReasoningEffort = body.reasoningEffort;
   let updatedSelection;
   try {
-    if (body.quotaFallback) await resolveQuotaFallbackAuth(ctx.db, body.quotaFallback);
+    if (body.quotaFallback) await resolveQuotaFallbackAuth(ctx.db, body.quotaFallback, true);
     updatedSelection = await resolveHarnessAutomationUpdate(
       ctx.db,
       { model: existing.model, reasoningEffort: existing.reasoning_effort },

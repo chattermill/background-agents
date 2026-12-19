@@ -12,7 +12,7 @@ import {
 } from "./repositories";
 import type { AnalyticsDays } from "./analytics";
 import type { RepositoryInput, RepositoryRef } from "./repositories";
-import { modelProviderAccountIdSchema, modelProviderSelectionsSchema } from "./provider-accounts";
+import { quotaFallbackSchema, modelProviderSelectionsSchema } from "./provider-accounts";
 import { isEnvironmentId } from "./environments";
 import { isValidSandboxTimeoutMs } from "./integrations";
 import { isCanonicalUserId } from "../user-id";
@@ -223,13 +223,6 @@ export type AutomationRepositoryInput = RepositoryInput;
 export const automationRepositoriesInputSchema = createRepositoriesInputSchema(
   MAX_GITHUB_EVENT_AUTOMATION_REPOSITORIES
 );
-
-export const quotaFallbackSchema = z.strictObject({
-  harness: harnessIdSchema,
-  model: z.string().min(1),
-  accountId: modelProviderAccountIdSchema,
-});
-export type QuotaFallback = z.infer<typeof quotaFallbackSchema>;
 
 const automationSchema = z.object({
   id: z.string(),

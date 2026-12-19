@@ -32,7 +32,7 @@ import {
 import { useProviderAccounts } from "@/hooks/use-provider-accounts";
 import { useModelProviders } from "@/hooks/use-model-providers";
 import { apiKeyStatusFor } from "@/lib/provider-credentials";
-import { QuotaFallbackField } from "./quota-fallback-field";
+import { QuotaFallbackField } from "@/components/quota-fallback-field";
 import { ProviderAuthControls } from "@/components/provider-auth-controls";
 import { setProviderSelection } from "@/lib/provider-selection";
 import { FieldDescription } from "./automation-form-field";
@@ -374,6 +374,7 @@ export function AutomationForm({
 
       {isSchedule && (
         <QuotaFallbackField
+          description="Choose a different subscription to retry a scheduled run once when its usage limit is reached. The new session starts from the beginning and may repeat earlier actions. API keys and manual runs are excluded."
           models={enabledModelOptions}
           accounts={providerAccounts.accounts}
           duplicateAccount={duplicateAccount}
