@@ -692,6 +692,7 @@ describe("GitHub automation routing (real D1 and SessionDO)", () => {
       attempt: 1,
       retry_at: null,
       quota_fallback: null,
+      quota_context: null,
       quota_session_id: null,
     };
     expect(runs.find((run) => run.id === activeRun.id)).toEqual(storedActiveRun);
