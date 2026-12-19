@@ -1,3 +1,4 @@
+import { harnessIdSchema } from "../harnesses";
 import { z } from "zod";
 import {
   MODEL_PROVIDERS,
@@ -88,6 +89,13 @@ export function isKeylessSubscriptionProvider(provider: SubscriptionProviderId):
 /** Provider account IDs use the installation's canonical 16-byte hex ID format. */
 export const MODEL_PROVIDER_ACCOUNT_ID_PATTERN = /^[0-9a-f]{32}$/;
 export const modelProviderAccountIdSchema = z.string().regex(MODEL_PROVIDER_ACCOUNT_ID_PATTERN);
+
+export const quotaFallbackSchema = z.strictObject({
+  harness: harnessIdSchema,
+  model: z.string().min(1),
+  accountId: modelProviderAccountIdSchema,
+});
+export type QuotaFallback = z.infer<typeof quotaFallbackSchema>;
 
 /** Device authorization transaction IDs use 32 random bytes encoded as lowercase hex. */
 export const PROVIDER_DEVICE_AUTHORIZATION_ID_PATTERN = /^[0-9a-f]{64}$/;

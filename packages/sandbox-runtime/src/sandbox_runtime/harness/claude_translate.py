@@ -161,6 +161,7 @@ class ClaudeTurnState:
     tool_args: dict[str, dict[str, Any]] = field(default_factory=dict)
     assistant_messages: set[tuple[str | None, int]] = field(default_factory=set)
     emitted_error: bool = False
+    rejected_window: str | None = None
     step_id: str | None = None
     # Skip a session-injected turn until its result, not the prompt's result.
     injected: bool = False
@@ -477,6 +478,15 @@ class ClaudeTranslator:
 
         if isinstance(message, RateLimitEvent):
             info = message.rate_limit_info
+            if info.status != "rejected":
+                state.rejected_window = None
+            elif info.rate_limit_type in (
+                "five_hour",
+                "seven_day",
+                "seven_day_opus",
+                "seven_day_sonnet",
+            ):
+                state.rejected_window = info.rate_limit_type
             if info.status in ("allowed_warning", "rejected"):
                 detail = f"Anthropic rate limit {info.status}"
                 if info.rate_limit_type:
@@ -556,6 +566,13 @@ class ClaudeTranslator:
                 )
             elif message.is_error or message.subtype != "success":
                 detail = message.result or "; ".join(message.errors or []) or message.subtype
+                if state.rejected_window and message.subtype in (
+                    "success",
+                    "error_during_execution",
+                ):
+                    detail = (
+                        f"Anthropic subscription limit reached ({state.rejected_window}). {detail}"
+                    )
                 if not state.emitted_error:
                     events.append(
                         self._provider_event(
